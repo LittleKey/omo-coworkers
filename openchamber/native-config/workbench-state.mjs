@@ -16,9 +16,11 @@ const clone = v => structuredClone(v);
 export const digest = v => crypto.createHash('sha256').update(JSON.stringify(v)).digest('hex');
 export function initialDraft() {
   return { recommendationsEnabled: true, recommendationVersion: recommendations.version,
-    roles: Object.fromEntries(roleIds.map(id => [id, { enabled: id !== 'observer', ...recommendations.roles[id],
+    roles: Object.fromEntries(roleIds.map(id => [id, { enabled: true, ...recommendations.roles[id],
       ...(acp.includes(id) ? { command: id === 'claude' ? 'claude-agent-acp' : 'agy',
-        args: id === 'claude' ? [] : ['acp'], permissionMode: 'ask', timeoutMs: 0 } : {}) }])),
+        args: id === 'claude' ? [] : ['acp'], permissionMode: 'ask', timeoutMs: 3600000,
+        ...(id === 'claude' ? { behaviorEnv: { CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1',
+          CLAUDE_CODE_DISABLE_BUNDLED_SKILLS: '1', CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '0' } } : {}) } : {}) }])),
     settings: { allowGlobalWrites: false, claudeGuardEnabled: false } };
 }
 export function validateDraft(draft) {

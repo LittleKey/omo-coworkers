@@ -15,6 +15,14 @@ export function importNativeDraft(text, guardEnabled = false) {
     if (group !== undefined && !object(group)) fail('INVALID_CONFIG');
     const entry = group?.[id], role = draft.roles[id];
     if (entry !== undefined && !object(entry)) fail('INVALID_CONFIG');
+    if (acp) {
+      // Import observed native behavior, not fresh-draft behavior defaults.
+      role.timeoutMs = 0;
+      role.permissionMode = 'ask';
+      delete role.behaviorEnv;
+      delete role.cwd;
+      if (entry !== undefined) delete role.wrapperModel;
+    }
     for (const key of acp ? ['wrapperModel', 'command', 'args', 'cwd', 'permissionMode', 'timeoutMs'] : ['model', 'variant']) {
       const value = acp ? entry?.[key] : modelSource(native, id, key).value;
       if (value !== undefined) role[key] = structuredClone(value);

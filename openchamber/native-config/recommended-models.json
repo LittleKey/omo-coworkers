@@ -1,17 +1,17 @@
 {
-  "version": "8.0.2",
+  "version": "8.1.0",
   "roles": {
-    "orchestrator": {"model":"openai/gpt-6-astra","variant":"low"},
-    "explorer": {"model":"openai/gpt-6.1-terra","variant":"medium"},
-    "oracle": {"model":"magpie/agy-cli/gemini-4-neon","variant":"high"},
-    "designer": {"model":"openai/gpt-6-astra","variant":"medium"},
-    "fixer": {"model":"openai/gpt-6.2-sol","variant":"low"},
-    "observer": {"model":"openai/gpt-6.1-terra","variant":"medium"},
-    "council": {"model":"openai/gpt-6.1-sol","variant":"xhigh"},
+    "orchestrator": {"model":"magpie/auto/gpt-6.1-sol","variant":"medium"},
+    "explorer": {"model":"magpie/auto/gpt-6.1-sol","variant":"low"},
+    "oracle": {"model":"magpie/auto/gemini-4-neon","variant":"high"},
+    "designer": {"model":"magpie/auto/gpt-6-astra","variant":"medium"},
+    "fixer": {"model":"magpie/auto/gpt-6.1-sol","variant":"low"},
+    "observer": {"model":"magpie/auto/gpt-6.1-terra","variant":"medium"},
+    "council": {"model":"magpie/auto/gpt-6.1-sol","variant":"xhigh"},
     "councillor": {"model":"openai/gpt-6-astra","variant":"xhigh"},
-    "document-writer": {"model":"magpie/agy-cli/gemini-4-hydrogen","variant":"medium"},
-    "lark-operator": {"model":"openai/gpt-6.1-terra","variant":"medium"},
-    "claude": {"wrapperModel":"openai/gpt-6.1-terra","requestedVariant":"medium"},
-    "antigravity": {"wrapperModel":"magpie/agy-cli/gemini-4-neon","requestedVariant":"high"}
+    "document-writer": {"model":"magpie/auto/gemini-4-hydrogen","variant":"high"},
+    "lark-operator": {"model":"magpie/auto/glm-5.3-flash","variant":"max"},
+    "claude": {"wrapperModel":"magpie/auto/gpt-6.1-terra","requestedVariant":"high"},
+    "antigravity": {"wrapperModel":"magpie/auto/gpt-6.1-terra","requestedVariant":"high"}
   }
 }

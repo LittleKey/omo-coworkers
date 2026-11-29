@@ -27,10 +27,13 @@ test('v4 HTTP preserves ACP finite settings, independent guard, and risk consent
     assert.equal(JSON.stringify(snapshot).includes('fixture-secret'), false);
     const draft = snapshot.draft;
     draft.settings.allowGlobalWrites = true;
-    Object.assign(draft.roles.claude, { args:['new'],cwd:'relative',permissionMode:'ask',
+    // The user must choose a wrapper before publishing an imported entry without one.
+    Object.assign(draft.roles.claude, { wrapperModel:'fixture/wrapper',args:['new'],cwd:'relative',permissionMode:'ask',
       behaviorEnv:{CLAUDE_CODE_DISABLE_CLAUDE_MDS:'1'},requestedVariant:'unsupported-intent' });
     assert.equal((await call('/workbench/draft', {expectedRevision:0,mutationId:'http_save_1',draft},'PATCH')).status,200);
-    const preview = (await call('/workbench/preview',{revision:1,mode:'publish'})).body;
+    const previewResponse = await call('/workbench/preview',{revision:1,mode:'publish'});
+    assert.equal(previewResponse.status,200);
+    const preview = previewResponse.body;
     assert.ok(preview.requiredConfirmations.includes('acpExecution'));
     assert.equal(JSON.stringify(preview).includes('fixture-secret'),false);
     const request = { operationId:'http_operation_1',previewId:preview.previewId,revision:1,

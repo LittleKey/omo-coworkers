@@ -34,7 +34,7 @@ test('projection preserves unmanaged secrets, council seats and opaque ids; ACP 
   assert.equal(result.provider.token, 'keep-secret');
   assert.equal(result.agents['councillor-a'].model, 'keep/seat');
   assert.deepEqual(result.council.presets.x.seats, ['a']);
-  assert.equal(result.agents['document-writer'].model, 'magpie/agy-cli/gemini-4-hydrogen');
+  assert.equal(result.agents['document-writer'].model, 'magpie/auto/gemini-4-hydrogen');
   assert.equal(result.acpAgents.claude.env.PRIVATE, 'keep');
   assert.equal(result.acpAgents.claude.requestedVariant, undefined);
   assert.equal(result.acpAgents.claude.permissionMode, 'reject');
