@@ -108,11 +108,11 @@ function renderConnection(box,id,r){
   }
   details.append(fields);box.append(details)
 }
-const catalogLabels={waiting:"等待首次目录（最长约 30 秒）",live:"已连接",stale:"目录已过期 · 等待重新确认",unbound:"尚未关联目录上下文",ambiguous:"多个目录来源 · 无法确认",forbidden:"目录通道未授权",unavailable:"目录暂不可用"}
+const catalogLabels={waiting:"正在获取 CLI 目录",available:"CLI 目录 · 当前运行时未验证",unbound:"尚未关联目录上下文",unavailable:"CLI 目录暂不可用"}
 function renderOptions(){
   if(!queue)return
   const box=$("options"),r=memory().roles[selected],current=r.model||r.wrapperModel,rec=snapshot.recommendations.roles[selected],recommended=rec.model||rec.wrapperModel
-  box.replaceChildren();$("cache-status").textContent=refreshing?"正在重新连接 · 保留当前选择":catalogLabels[catalog.status]||"未获取目录"
+  box.replaceChildren();$("cache-status").textContent=refreshing?"正在获取 CLI 目录 · 保留当前选择":catalogLabels[catalog.status]||"未获取目录"
    if(catalog.receivedAt)$("cache-status").textContent+=` · ${Math.max(0,Math.floor((Date.now()-catalog.receivedAt)/60000))}m 前`
   const values=[...new Set([...(memory().recommendationsEnabled?[recommended]:[]),...catalog.models.map(modelId),current].filter(Boolean))]
   for(const value of values.filter(v=>v.toLowerCase().includes($("search").value.toLowerCase()))){

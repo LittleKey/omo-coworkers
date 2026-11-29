@@ -9,7 +9,7 @@ import { createModelCatalog } from './model-catalog.mjs';
 
 export function createService({ token, root, dataDir = process.env.OPENCHAMBER_SERVICE_DATA_DIR,
   workbench = new Workbench({ root, directory: dataDir }),
-  catalog = createModelCatalog({ dataDir, token }) }) {
+  catalog = createModelCatalog() }) {
   if (typeof token !== 'string' || token.length < 16) throw new NativeError('INVALID_TOKEN');
   const expected = Buffer.from(`Bearer ${token}`);
   const send = (res, status, value) => {

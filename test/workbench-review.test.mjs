@@ -4,7 +4,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { Workbench } from '../openchamber/native-config/workbench.mjs';
-import { setupCatalogPublisher } from '../openchamber/plugin/catalog-publisher.mjs';
 import { createService } from '../openchamber/service/main.mjs';
 import { hash } from '../openchamber/native-config/generator.mjs';
 const base = path.resolve('.opencode/work/workbench-fixtures');
@@ -46,20 +45,6 @@ for (const kind of ['private', 'native', 'behavior']) test(`real process exit le
   const restart = new Workbench({ root, directory });
   assert.equal(restart.operation(body).operation.state, 'applied');
   assert.equal(restart.status('operation_1').operation.state, 'applied');
-});
-test('registration pending/rejected cannot block setup; late registration disposes', async () => {
-  let resolve, disposed = 0;
-  const tasks = [];
-  const p = await setupCatalogPublisher({ model: { list() {} }, rpc: {
-    register: () => new Promise(r => { resolve = r; }),
-  } }, { schedule(fn) { tasks.push(fn); }, cancel() {} });
-  p.dispose(); resolve({ dispose() { disposed++; } });
-  await new Promise(r => setImmediate(r));
-  assert.equal(disposed, 1); assert.equal(tasks.length, 0);
-  const rejected = await setupCatalogPublisher({ model: { list() {} }, rpc: {
-    register: async () => { throw Error('offline'); },
-  } });
-  await new Promise(r => setImmediate(r)); rejected.dispose();
 });
 
 test('real exit during WAL write recovers both locks and retains conditional restore authority', () => {

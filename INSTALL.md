@@ -1,17 +1,17 @@
-# 安装、配置工作台与恢复指南（8.0.0）
+# 安装、配置工作台与恢复指南（8.0.3）
 
-本文面向熟悉 OpenCode 与 OpenChamber 的维护者和用户，说明 `omo-coworkers` **8.0.0** 待用户实机测试版（已完成静态独立复审 PASS 与全套离线单测 198/198，未执行安装/运行态验证，真实宿主与实机运行态未验）的实际已实现能力与安全边界。`docs/configuration-workbench-design.md` 作为已批准的历史设计文档保留；本文第 3 节明确列出当前实现相对该设计的已知偏差。**私有草稿自动保存、显式冷发布写盘、宿主手动重载与运行态核验是四个互相独立的步骤**，任一前置步骤均不证明运行中的 OpenCode 已加载新配置。
+本文面向熟悉 OpenCode 与 OpenChamber 的维护者和用户，说明 `omo-coworkers` **8.0.3** 待用户实机测试版（当前已恢复旧版宿主 CLI 模型获取方式，代码与文档已完成独立静态复审并完成仓库离线全套单测 197/197，但未执行安装、真实 CLI 探测或实机运行态验证，真实宿主与外部运行态未验）的实际已实现能力与安全边界。`docs/configuration-workbench-design.md` 作为已批准的历史设计文档保留；本文第 3 节明确列出当前实现相对该设计的已知偏差。**私有草稿自动保存、显式冷发布写盘、宿主手动重载与运行态核验是四个互相独立的步骤**，任一前置步骤均不证明运行中的 OpenCode 已加载新配置。
 
 ---
 
 ## 1. 安装、授权与权限边界
 
-1. **版本要求**：仓库 `package.json` 声明 `version: "8.0.0"`、Node `>=20` 与 OpenChamber `>=2.8.0`；扩展贡献列表包含 `panel`、`service`（`runtime: "host"`、`provides: ["opencode"]`）、`skills` 与 `opencodePlugin`。其中新增的 `opencode` 服务权限已针对 `@openchamber/sdk@2.8.1` 与 `@openchamber/web@2.8.1` 清单解析器校验，在 `2.8.0` 宿主上的行为未单独实测。
-2. **授权与权限范围**：在 OpenChamber **设置 → 扩展** 安装或更新后，必须重新批准本地服务的 **`opencode`** 权限。
+1. **版本要求**：仓库 `package.json` 声明 `version: "8.0.3"`、Node `>=20` 与 OpenChamber `>=2.8.0`；扩展贡献列表包含 `panel`、`service`（`runtime: "host"`）、`skills` 与 `opencodePlugin`。服务声明中**不再包含 `provides: ["opencode"]`**。
+2. **授权与权限范围**：在 OpenChamber **设置 → 扩展** 安装或更新后，仅需批准常规扩展宿主服务权限，无需授予或重审广义 `opencode` 代理权限。
    - **宿主服务非沙箱**：`runtime: "host"` 以当前用户完整 Node 权限运行，仅监听 `127.0.0.1` 并要求 Bearer 鉴权。
-   - **`opencode` 代理范围**：按 OpenChamber SDK 2.8.1 规范，`provides: ["opencode"]` 向扩展服务授予受控列表中的 `/api/session*`、`/api/project` 与 `/api/event` 只读代理访问（而非仅限模型目录的细粒度权限）。本扩展服务仅订阅 `/api/event?types=rpc.omo-coworkers.catalog.v1.snapshot`，插件发布器会过滤掉 provider 凭据、设置与无关字段，面板端不持有令牌，也不回退至 `opencode models` 等 CLI 或私有路径。
+   - **CLI 调用与环境透明告知**：模型目录恢复通过宿主服务调用本地 `opencode` CLI（`shell: false`）获取。模型目录模块不自行读取凭据文件、不转储或记录环境变量及凭据；CLI 继承服务进程环境，但官方 CLI 解析器在查找本地实例时可能发现已有服务或自动启动独立的本地 OpenCode 服务；面板端不持有服务令牌，也不使用插件 RPC 或私有事件路径。
 3. **目录上下文与原生写路径严格隔离**：
-   - 面板通过宿主 `onReady.directory` / `onDirectory` 向 `POST /workbench/context` 与请求级 `GET /models?directory=...` 传递的目录**仅用于过滤模型目录 SSE 事件**，不构成写入目标授权，也不证明当前运行实例使用该目录。
+   - 面板通过宿主 `onReady.directory` / `onDirectory` 向 `POST /workbench/context` 与请求级 `GET /models?directory=...` 传递的目录**仅用于选定 CLI 查询的工作目录（`cwd`）及 API 的 `location[directory]` 参数**，不构成写入目标授权，也不证明当前运行实例使用该目录。
    - 原生写入目标固定由服务端检查默认配置根（`$XDG_CONFIG_HOME/opencode` 或 `~/.config/opencode`）下的 `oh-my-opencode-slim.json` 或 `oh-my-opencode-slim.jsonc`（若两者都不存在则默认为 `.jsonc`；若两者同时存在则报 `CONFLICT` 阻断）。服务拒绝浏览器传入的任何路径。
 4. **OMO 插件与依赖职责**：扩展**不打包、不安装** `oh-my-opencode-slim` 或第三方技能/工具依赖。OMO 插件本体、provider 凭据与运行依赖需由用户自行在 `dotfiles` 与 `opencode.json` 中预置；内置推荐配比中的模型 ID 尚未经外部实机运行时逐一验证可用性。
 
@@ -23,15 +23,18 @@
 
 - **12 个平级角色**：`orchestrator`、`explorer`、`oracle`、`designer`、`fixer`、`observer`、`council`、`councillor`、`document-writer`、`lark-operator`、`claude`、`antigravity`。
 - **角色保护与默认值**：`orchestrator` 与 `councillor` 标记 `🔒 不可停用`，服务端拒绝将其设为停用；`observer` 默认处于停用状态（若手动启用，界面提示所选模型应支持视觉能力）。`disabled_agents` 更新时保留其他未托管成员与 `observer` 默认语义。`council` 的席位与预设保持原样只读，通用 `councillor` 模型不会覆盖各席位模型。
-- **内置推荐（`8.0.0`）**：
-  - 推荐配比直接物化进私有草稿（无独立“方案”页）。可在单角色详情点击 `恢复推荐`、在模型选择器顶部查看 `★ 推荐` 项，或在 `设置 → 内置推荐` 中关闭 `使用内置推荐`（关闭后立即保留当前所有角色值，不会清空配置）、展开只读 `查看推荐配比` 或点击 `全部恢复推荐`（仅更新草稿）。
+- **内置推荐（`8.0.2`）**：
+  - 推荐配比直接物化进私有草稿（无独立“方案”页；`oracle` 默认 `magpie/agy-cli/gemini-4-neon` / `high`，`orchestrator` 默认 `openai/gpt-6-astra` / `low`）。可在单角色详情点击 `恢复推荐`、在模型选择器顶部查看 `★ 推荐` 项，或在 `设置 → 内置推荐` 中关闭 `使用内置推荐`（关闭后立即保留当前所有角色值，不会清空配置）、展开只读 `查看推荐配比` 或点击 `全部恢复推荐`（仅更新草稿）。
   - 若扩展升级后推荐版本变化，设置页会显示升级提示：当历史推荐基线（`recommendationBase`）可确认时，点击 `更新内置推荐` 仅更新仍与旧推荐一致的字段，保留用户自定义模型、等级、启停与连接设置；若旧基线不可确认，则只能逐个角色手动对比，**不会静默重置**。
 - **原生预设解析限制**：对已选中的单层或嵌套 `preset`（`presets[preset].<role>` 或 `presets[preset].agents.<role>`），按直写覆盖选中预设的优先级读写，并保留无关预设与 `council` 席位；若存在 `extends`、`inheritModelFrom` 或同时存在嵌套与扁平定义，则报 `COMPLEX_MODEL_SOURCE` 阻断，不静默压平。
 
 ### 2.2 模型目录与请求级缓存边界
 
-- **请求级订阅、推送与重连**：目录查询（`GET /models?directory=...`）按请求参数中的显式绝对路径隔离运行（最多 16 个独立目录上下文并按 LRU 淘汰，不跨面板共享单例；缺失或非法目录返回 `unbound` 且列表为空；`POST /workbench/context` 不改变全局目录状态，面板核对 `catalogContext.requestedDirectory` 与请求代次避免串页）。插件以异步隔离方式注册 `omo-coworkers.catalog.v1`（注册失败不阻塞插件其余能力），在启动完成后及每 30 秒通过 `ctx.rpc` 全量推送一次模型快照（上限 4096 个模型 / 1 MiB）。首次连接最多可能需要约 30 秒才能收到快照；点击模型选择器 `↻`（`GET /models?refresh=true`）**仅重连当前目录的 SSE 订阅流**，不会强制上游重新拉取。断连、刷新重连、流异常或鉴权失败会**清空可用候选列表**直到收到新快照，同时**保留草稿中已选模型引用**。
-- **不透明 ID、90 秒过期与只写磁盘约束**：完整保留含多 `/` 的模型 ID（如 `magpie/agy-cli/gemini-4-hydrogen`）；`catalog-publisher` 规范以 `id` 字段为主、缺失时回退 `modelID` 别名，而服务与面板仅使用规范 `id`。同一流以服务端接收时间 `receivedAt` 起算 **90 秒**无新有效快照即转为 `stale`（界面显示 `目录已过期 · 等待重新确认`，`locationMatch: false`），**SSE 心跳本身不续期**；同一流中出现多个发布者时标为 `ambiguous`。由于当前不存在受信任的公开目标/发布者身份证明，写入 `OPENCHAMBER_SERVICE_DATA_DIR/catalog-<sha256>.json`（`0o600` 权限、最多 16 份、严格校验非符号链接与属主权限）的快照**仅作只写持久化，不会在服务重启或新服务实例时读回供选择器复用**；**不宣称支持跨重启 SWR 或源身份已验**。目录状态仅表示快照来源，**不证明运行中实例已采用该配置**。
+- **固定并行 CLI 命令、并发上限与内存缓存**：目录查询（`GET /models?directory=...`）按请求参数中的显式绝对路径（`<=4096` 字符、无控制字符）隔离运行（未传目录参数时返回 `unbound` 且列表为空；显式传入非法目录或非法查询参数时服务端接口返回 HTTP `400` `INVALID_REQUEST`；`POST /workbench/context` 不改变全局目录状态，面板核对 `catalogContext.requestedDirectory` 与请求代次避免串页）。服务端以 `execFile('opencode', ..., { shell: false, cwd: directory })` 并行执行两条固定命令：
+  1. `opencode models`
+  2. `opencode api GET /api/model?location[directory]=...`（通过 `URLSearchParams` 编码）
+  两条命令共享 **18 秒**总预算，单条输出上限 **1 MiB**，超时或销毁时向直接子进程发送 `SIGKILL`（不保证中止其可能衍生的全部后代进程或已启动服务生命周期）。完整成功结果按目录在内存中缓存 **60 秒**（最多 **16** 个目录按 LRU 淘汰），同目录请求自动合并；正在进行的未缓存查询独立限制为最多 **16** 个目录（32 条并发命令），超限立即返回 `CATALOG_BUSY`（不排队、不淘汰、不中止他页正在执行的请求）。点击模型选择器 `↻`（`GET /models?refresh=true`）在无同目录在途请求时跳过服务 60 秒内存缓存重新执行两条 CLI，若同目录已有在途请求则直接合并等待该请求结果；刷新操作不强制改变上游本地实例状态。
+- **不透明 ID、Location 词法校验与未验证边界**：完整保留含多 `/` 的模型 ID（如 `magpie/agy-cli/gemini-4-hydrogen`）。解析 `variants` 时优先按官方 `Model.Info.id`（缺失时回退 `modelID`）匹配并采集 `variant.id`。合并 `variants` 前，服务校验官方 `{ location: { directory }, data }` 响应中的 `location.directory` 为绝对、无控制字符、`<=4096` 且经 Linux `path.normalize` 与请求目录词法一致（不做 `realpath`/符号链接身份校验）；若缺失或不匹配，则记录 `variants:location-mismatch` 诊断、**保留 `models` 列表并清空 `variants`**，且**不写入 60 秒成功缓存**；若 `models` 命令失败，则不会仅凭 `variants` 暴露模型。无论目录查询是否成功或可用，**草稿中已选模型与思考等级引用始终保留**。界面状态 `CLI 目录 · 当前运行时未验证` 对应 `source: "host-cli"`、`provenance: "unverified"` 与 `locationMatch: false`，**不证明**与当前 OpenChamber 运行时、Magpie 可见性或完整 `variants` 一致；本版本不再向 `OPENCHAMBER_SERVICE_DATA_DIR` 写入目录快照文件，也不支持插件 RPC/SSE 推送或跨重启缓存。
 
 ### 2.3 ACP 代理与 `claude` 行为选项
 
@@ -66,13 +69,13 @@
    - 发送 `POST /workbench/operations` 前，面板将 `operationId` 存入 `localStorage`（`omo-workbench-pending-operation-v4`），服务则先持久化请求哈希与操作日志（WAL），再按序原子写入提示词资产、原生配置与 `behavior.json`。
    - **明确未提交 vs 结果未知**：仅当服务端针对已知有限的 pre-WAL 前置阻断且核实尚未生成操作文件、显式返回 `error.disposition.operationStarted === false` 时，面板才清除该待查句柄、作废旧预览并提示 `未提交发布`（保留草稿供重新预览，不自动重发）。若因超时、404、无上述凭据的冲突或页面中断导致状态为 `pending` / `unknown`，面板一律保留持久化的 `operationId`、顶部显示 `发布结果未知` 与 `查询状态` 按钮（`GET /workbench/operations/:id`），并**锁定一切新发布**（`RECOVERY_REQUIRED`）。服务读回若确认全部目标哈希已落盘则会收敛为 `applied`；**切勿盲目重发不同 `operationId` 的发布请求**。
    - **写锁恢复边界**：私有锁、原生锁与 `behavior.lock` 仅在确认原持有进程已退出（`ESRCH`）且锁文件快照/元数据未变化时执行死锁清理；若持有进程仍存活、PID 复用或状态未知，则快速失败阻断（`LOCKED` / `BUSY`）。
-   - **关于操作级恢复按钮**：服务端已实现有限条件恢复接口（`POST /workbench/operations/:id/restore`，仅在目标配置文件、资产与 `behavior.json` 仍严格匹配操作前后哈希、且无第三方改动时回滚本次托管叶子并删除新建提示词文件，拒绝混合整包恢复）；**禁写状态（`允许写入全局配置` 关闭）同样禁止执行条件恢复**（在私有与原生写锁内复核开关并返回 `READ_ONLY`，需重新开启后才可恢复，而只读 `查询状态` 与已恢复状态的只读重放仍可用）。**当前 8.0.0 面板界面未暴露操作恢复按钮**，仅提供 `查询状态`（底栏的 `还原草稿` 按钮仅用于放弃内存中的未发布修改、恢复到 `appliedDraft` 基线）。
+   - **关于操作级恢复按钮**：服务端已实现有限条件恢复接口（`POST /workbench/operations/:id/restore`，仅在目标配置文件、资产与 `behavior.json` 仍严格匹配操作前后哈希、且无第三方改动时回滚本次托管叶子并删除新建提示词文件，拒绝混合整包恢复）；**禁写状态（`允许写入全局配置` 关闭）同样禁止执行条件恢复**（在私有与原生写锁内复核开关并返回 `READ_ONLY`，需重新开启后才可恢复，而只读 `查询状态` 与已恢复状态的只读重放仍可用）。**当前 8.0.3 面板界面未暴露操作恢复按钮**，仅提供 `查询状态`（底栏的 `还原草稿` 按钮仅用于放弃内存中的未发布修改、恢复到 `appliedDraft` 基线）。
 2. **旧版接口与容量上限**：
    - 原 v3 编辑/揭露/用户配方接口（`/snapshot`、`/status`、`/intent-preview`、`/config`、`/undo-preview`、`/migration-preview`、`/recover`、`/settings` 等 14 个路由）均返回 `410 API_RETIRED`。
    - 若配置目录下存在未解决的旧 `.omo-coworkers/journal.json` 或 `manager-journal.json`，新服务返回 `LEGACY_RECOVERY_REQUIRED` 并拒绝接管，需先按旧版流程完成恢复。
    - 显式容量边界：私有变更台账上限 `4096` 条 `mutationId`、操作日志上限 `128` 条（超限返回 `CAPACITY`，不静默淘汰历史记录）；单次 HTTP 请求体上限 `63,000` 字节、草稿上限 `50,000` 字节、JSON 备份导入上限 `60,000` 字节、原生单文件上限 `4 MiB`。
 3. **备份、原生导入与停止托管**：
    - `设置 → 数据与环境` 提供 `导出配置`（`omo-workbench` v1 JSON，附带仅供备份参考的 `invalidInputs`）、`导入配置备份`（最多 60 KB 白名单校验，导入时忽略 `invalidInputs`，仅保存至私有草稿而不发布，并保留导入期间的并发编辑）以及 `从现有配置导入`（仅导入受支持的有限托管字段并重置 `允许写入全局配置` 为 `false`）。
-   - **停止托管与卸载**：卸载扩展时，OpenChamber 会删除扩展私有数据目录（`OPENCHAMBER_SERVICE_DATA_DIR`，内含私有草稿、WAL 与只写磁盘快照文件），**但不会自动回滚已写入的原生 OMO 配置文件**。如需停止托管，请先在工作台关闭 `允许写入全局配置` 并通过 `导出配置` 保存个人备份，再卸载扩展，随后按需自行维护原生文件；扩展写入原生配置的内容不包含指向私有数据目录的路径，不会在卸载后留下悬空引用。
+   - **停止托管与卸载**：卸载扩展时，OpenChamber 会删除扩展私有数据目录（`OPENCHAMBER_SERVICE_DATA_DIR`，内含私有草稿与 WAL；本版本不再保存磁盘目录快照文件），**但不会自动回滚已写入的原生 OMO 配置文件**。如需停止托管，请先在工作台关闭 `允许写入全局配置` 并通过 `导出配置` 保存个人备份，再卸载扩展，随后按需自行维护原生文件；扩展写入原生配置的内容不包含指向私有数据目录的路径，不会在卸载后留下悬空引用。
 
 更多实现文件、哈希与验证详情见 [SOURCES.md](SOURCES.md)。

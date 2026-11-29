@@ -5,7 +5,6 @@ import path from 'node:path';
 import { WorkbenchState, initialDraft } from '../openchamber/native-config/workbench-state.mjs';
 import { projectDraft, importNativeDraft } from '../openchamber/native-config/workbench-projection.mjs';
 import { Workbench } from '../openchamber/native-config/workbench.mjs';
-import { publicModels, setupCatalogPublisher } from '../openchamber/plugin/catalog-publisher.mjs';
 import { createService } from '../openchamber/service/main.mjs';
 
 const fixtures = path.resolve('.opencode/work/workbench-fixtures');
@@ -76,34 +75,6 @@ test('cold publish pins saved revision, persists receipt, protects external chan
     confirmations: p2.requiredConfirmations }), 'CONFLICT');
 });
 
-test('publisher whitelists canonical ids, emits full unchanged snapshots and disposes', async () => {
-  const model = { providerID: 'magpie', id: 'agy/model/name', modelID: 'different',
-    variants: [{ id: 'high', settings: { secret: true } }], token: 'never' };
-  const response = { location: { directory: '/private' }, data: [model] };
-  assert.deepEqual(publicModels(response), [{ providerID: 'magpie', id: 'agy/model/name', variants: ['high'] }]);
-  const tasks = [], emitted = [];
-  let disposed = 0, calls = 0;
-  const ctx = { model: { async list() { calls++; return response; } },
-    rpc: { async register(spec, handlers) {
-      assert.equal(spec.id, 'omo-coworkers.catalog.v1'); assert.deepEqual(handlers, {});
-      return { events: { async emit(name, payload) { emitted.push(payload); } },
-        dispose() { disposed++; } };
-    } } };
-  const publisher = await setupCatalogPublisher(ctx, { instanceId: 'test-instance',
-    now: () => 123, schedule(fn, delay) { tasks.push({ fn, delay }); return tasks.length; }, cancel() {} });
-  assert.equal(calls, 0);
-  await new Promise(resolve => setImmediate(resolve));
-  await tasks.shift().fn();
-  assert.equal(tasks[0].delay, 30000);
-  await tasks.shift().fn();
-  assert.equal(emitted.length, 2);
-  assert.equal(emitted[0].catalogRevision, emitted[1].catalogRevision);
-  assert.equal(emitted[1].sequence, 2);
-  assert.equal(JSON.stringify(emitted).includes('never'), false);
-  publisher.dispose();
-  await tasks.shift().fn();
-  assert.equal(calls, 2); assert.equal(disposed, 1);
-});
 
 test('write readback resolves response loss without replay and leaves partial operations blocked', () => {
   const root = directory(), data = directory(), wb = new Workbench({ root, directory: data });
