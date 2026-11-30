@@ -1,10 +1,10 @@
 # OMO Coworkers 配置工作台最终设计方案
 
-> **文档状态**：已采纳设计基线（User-Approved Design）  
-> **采纳日期**：2026-11-27  
-> **补充更新**：2026-11-27 追加第 9.1 节《2026-11-27 补充决定与最新优先级》；该节已确认的新规则（自动保存私有草稿、`liveConfigRefresh` 热生效与冷变更发布分离、移除 OMO 插件全量打包范围）**优先级高于并部分替代**前文第 1–8 节对应旧条款，未替代的安全与状态隔离边界继续有效。  
-> **基线仓库版本**：`omo-coworkers` `v7.1.2`（提交 `435c22d`）；兼容声明 `oh-my-opencode-slim@3.0.8`、`opencode@2.4.2`、`openchamber>=2.8.0`（见 `package.json`、`openchamber/native-config/manifest.json`）  
-> **授权边界声明**：本方案记录经项目维护者确认的产品与交互设计目标，**不构成**安全审查通过、运行态验证完成或功能代码实施授权；文中所有“实施前置条件与未决事项”均需在开发和发布承诺前完成独立验证。
+> - **文档状态**：历史已采纳设计基线（**第 1–9.1 节已被第 9.2 节原生 JSON 重构方案取代**）
+> - **采纳日期**：2026-11-27（2026-11-29 追加第 9.2 节）
+> - **优先级说明**：2026-11-29 追加第 9.2 节《2026-11-29 原生默认 JSON 与整文件发布重构（API v5）》；当前现行实现遵循第 9.2 节原生配置直编、独立私有草稿与整份覆盖发布边界，取代前文第 1–9.1 节分角色表单、有限叶投影、独立推荐模型迁移、`liveConfigRefresh` 热生效（`保存生效`）与 `restore` 回滚设计。未冲突的基础安全隔离与不越权承诺边界继续有效。
+> - **历史基线版本**：第 1–9.1 节基于 `v7.1.2`（`435c22d`）；第 9.2 节对应 `8.0.3` 原生 JSON 重构未提交、未安装、未发布基线（`R1`–`R6` 已闭环，独立 Oracle 终审复审 2/2 **PASS**，离线全套单测 261 项中 **260 通过、0 失败、1 项可选浏览器视觉检查跳过**；真实宿主、CLI/模型/ACP 执行与运行态生效未验证）；兼容声明 `oh-my-opencode-slim@3.0.8`、`opencode@2.4.2`、`openchamber>=2.8.0`（见 `package.json`、`openchamber/native-config/manifest.json`）
+> - **授权边界声明**：本方案记录设计演进与架构边界，**不构成**安全审查通过、运行态验证完成或功能发布授权。
 
 ---
 
@@ -302,3 +302,25 @@
        2. 仅含已验证热刷新变更：显示 **`还原草稿`** + **`保存生效`**；
        3. 含冷变更或热/冷混合变更：显示 **`还原草稿`** + **`发布 · N`**（进入无副作用差异预览弹窗；若存在未写出的热变更，可一并纳入本次发布并明确区分“可热生效项”与“需重载项”）；
      - 写入或发布执行期间，后台锁定当前目标修订号并禁用重复提交，同时**允许用户继续编辑并自动写入下一修订号私有草稿**，后台迟到响应不得覆盖或清空新编辑；写盘包含冷变更后顶栏继续以 **`待重载`** 提示。
+
+---
+
+### 9.2 2026-11-29 原生默认 JSON 与整文件发布重构（API v5，取代前文全量工作台方案）
+
+本节记录 `8.0.3` 原生配置工作台重构（工作台 API v5）的现行架构与边界，**取代前文第 1–9.1 节**中分角色表单编辑、有限叶投影/合并、多来源预设展平、`recommended-models.json` 升级迁移、`liveConfigRefresh` 热生效（`保存生效`）与 `restore` 回滚设计。
+
+1. **唯一默认源与双页直编定位**：
+   - 唯一活跃默认数据源为 [`openchamber/native-config/defaults/oh-my-opencode-slim.json`](../openchamber/native-config/defaults/oh-my-opencode-slim.json)（按 OMO `3.0.8` 原生输入格式完整组装普通角色模型与 `skills`/`mcps`、便携 `acpAgents` 及 `claude` 有限 env、`disabled_agents: []`、`council.presets.default` 双席位映射及 10 项描述/路由叶子）。
+   - 主界面保留 **`角色`** 与 **`设置`** 两页：`角色` 页收敛为直接定义的 `agents` / `acpAgents` 只读查看与只读模型目录参考（不展平预设、不提供逐字段表单）；`设置` 页提供完整原生 JSON / JSONC 原文编辑器（支持注释、未知原生字段、`presets` 与 `council`）、内置默认查看/重置/全局导入、`允许写入全局配置`（默认关闭）与 `claudeGuard` 开关，以及默认关闭的 30 分钟仅内存诊断元数据缓冲（未接入持久 `logs/` 目录）。
+   - `acpAgents` 不写入原生不支持的 `requestedVariant`（旧 `recommended-models.json` 中的该字段仅作历史记录留存，不再作为运行时功能）。
+2. **独立私有草稿（`native-v1/`）与未完成输入保存**：
+   - 私有草稿存放于 `$OPENCHAMBER_SERVICE_DATA_DIR/native-v1/`（目录 `0700`、文件 `0600`：`native-draft.json` 原文、`metadata.json` 修订/开关/台账、`pending-save.json` 崩溃恢复对）。
+   - 全新 `native-v1` 草稿始终以内置默认文件为起点（不隐式继承全局或旧版草稿）；扩展升级**不改写**已有 `native-v1` 草稿；旧版 v4 草稿、日志与 `omo-workbench` 备份保持原位不动，不自动转换或导入。
+   - 允许暂未完成语法的文本通过 300ms 防抖自动保存至私有草稿（原文上限 `50,000` UTF-8 字节、整次保存请求上限 `63,000` 字节），确保在编辑未完成时关闭 `允许写入全局配置` 也能落盘持久化。`导入全局为草稿` 与 `重置为内置默认` 为显式替换私有草稿原文动作，保留两项开关与确认后新编辑。
+3. **严格 `3.0.8` 校验与整份覆盖发布（无热更新 / 无自动备份 / 无 `restore`）**：
+   - 预览与写盘前通过 [`openchamber/native-config/native-input-validation.mjs`](../openchamber/native-config/native-input-validation.mjs) 对未经转换的原文执行固定 `omo-3.0.8.json` schema 与语义校验（保留未知根/成员键；严于 OMO 宽容加载器预处理，例如拒绝旧 `council` 成员键 `master` 及非法字段类型，不宣称未来版本兼容或运行态可用）。
+   - 预览（`POST /workbench/preview`，无副作用）仅在响应中返回完整 `added` / `changed` / `deleted` 键路径差异（含独立元数据条目 `["@metadata", "claudeGuardEnabled"]`，不注入原生 JSON）；磁盘预览仅固定新候选原文与哈希，**不保存全局旧值、不生成自动写前备份、也不提供自动回滚/恢复**（`POST /workbench/operations/:id/restore` 及 14 个旧路由均返回 `410 API_RETIRED`）。
+   - 写盘始终按预览固定的完整字节整体覆盖服务端默认配置根下的 `oh-my-opencode-slim.jsonc`（优先）或 `.json`：删除草稿中缺失的全局键、替换原全局注释、不自动合并。每次发布均须手动勾选全部 6 项基础确认（`wholeFileOverwrite`、`nativeCandidateRoot`、`defaultManagedHost`、`workPaused`、`overwriteAuthority`、`userConsent`），并在切换 `claudeGuardEnabled` 时勾选 `guardChange`（启用时另加 `guardEnable`）。
+4. **锁校验、非原子外部资源与宿主 CLI 目录**：
+   - 写盘前在私有锁与原生锁内复核最新 `允许写入全局配置`（关闭即阻断）及目标 `targetId`/哈希 CAS；`POST /workbench/operations` 先持久化 WAL，再按序创建缺失的 7 份冻结外部提示词文件（`manifest.json`，检测到冲突或原生草稿内嵌不等的 `prompt`/`appendPrompt` 即报 `PERSONAL_CONTENT_BLOCKED` 快速失败）、覆盖原生配置并单独经 `behavior.lock` 更新 `.omo-coworkers/behavior.json`——**提示词、原生配置与独立守卫非原子整体**，失败落入 `unknown`（`RECOVERY_REQUIRED`），仅响应丢失或未证实未开始时保留 `operationId` 查询而不自动重试。
+   - 生产环境 `hotApply: false`、`restore: false`，写盘后须手动重载 OpenCode（固定默认配置根不证明运行实例已采用）。模型目录沿用宿主 `execFile('opencode', ...)` 并行 CLI 通道（无 SSE 或磁盘快照），`provenance: "unverified"`。

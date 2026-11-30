@@ -112,7 +112,7 @@ test('API4 finite routes retire old authority and models wrapper is injected rea
   await new Promise(r => server.listen(0, '127.0.0.1', r)); t.after(() => new Promise(r => server.close(r)));
   const request = (url, method = 'GET', body, auth = true) => fetch(`http://127.0.0.1:${server.address().port}${url}`, { method, headers: { 'content-type': 'application/json', ...(auth ? { authorization: `Bearer ${token}` } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) });
   assert.equal((await request('/health', 'GET', null, false)).status, 401);
-   assert.equal((await (await request('/health')).json()).apiVersion, 4);
+    assert.equal((await (await request('/health')).json()).apiVersion, 5);
   for (const url of ['/preview', '/reveal', '/template-preview', '/user-templates']) assert.equal((await request(url, 'POST', {})).status, 410);
    assert.equal((await request('/snapshot')).status, 410);
    const snapshot = await (await request('/workbench')).json(); assert.ok(snapshot.capabilities); assert.equal(snapshot.resources, undefined);

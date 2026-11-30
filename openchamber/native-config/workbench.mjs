@@ -28,13 +28,16 @@ function validCell(cell) {
   const [group, id, field, env] = keys;
   let validPath = group === 'disabled_agents' && keys.length === 1;
   validPath ||= group === 'agents' && keys.length === 3 && roleIds.includes(id) &&
-    !['claude', 'antigravity'].includes(id) && ['model', 'variant', 'description', 'orchestratorPrompt'].includes(field);
+    !['claude', 'antigravity'].includes(id) && ['model', 'variant', 'description', 'orchestratorPrompt', 'skills', 'mcps'].includes(field);
   validPath ||= group === 'acpAgents' && ['claude', 'antigravity'].includes(id) &&
     (keys.length === 3 && ['wrapperModel', 'command', 'args', 'cwd', 'permissionMode', 'timeoutMs', 'description', 'prompt', 'orchestratorPrompt'].includes(field) ||
       id === 'claude' && keys.length === 4 && field === 'env' &&
       ['CLAUDE_CODE_DISABLE_CLAUDE_MDS', 'CLAUDE_CODE_DISABLE_BUNDLED_SKILLS', 'CLAUDE_CODE_DISABLE_BACKGROUND_TASKS'].includes(env));
   if (!validPath) return false;
   if (!cell.exists) return cell.value === null;
+  // Prior native tokens follow the native string-array domain, which may be
+  // broader than editable private text bounds; preserve them for exact restore.
+  if (['skills', 'mcps'].includes(field)) return Array.isArray(cell.value) && cell.value.every(v => typeof v === 'string');
   if (group === 'disabled_agents') return Array.isArray(cell.value) && cell.value.length <= 4096 && cell.value.every(safeText);
   if (field === 'args') return Array.isArray(cell.value) && cell.value.length <= 128 && cell.value.every(safeText);
   if (field === 'timeoutMs') return integer(cell.value) && cell.value <= 2147483647;
@@ -101,8 +104,8 @@ export class Workbench {
           !validId(value.previewId) || !integer(value.revision) || !integer(value.expiresAt) ||
           !hashValue(value.diffDigest) || !hashValue(value.nativeBeforeHash) ||
           !Array.isArray(value.changes) || value.changes.length > 100 ||
-          !Array.isArray(value.risks) || value.risks.length > 5 ||
-          !value.risks.every(v => ['firstTakeover', 'externalOverwrite', 'acpExecution', 'guardEnable', 'targetAuthorization'].includes(v)) ||
+          !Array.isArray(value.risks) || value.risks.length > 6 ||
+          !value.risks.every(v => ['firstTakeover', 'externalOverwrite', 'acpExecution', 'guardEnable', 'targetAuthorization', 'roleGrants'].includes(v)) ||
           !Array.isArray(value.requiredConfirmations) ||
           digest(value.requiredConfirmations) !== digest([
             ...(value.writeTarget?.consent === 'none' ? standardConsent : []), ...value.risks]) ||
@@ -179,6 +182,10 @@ export class Workbench {
         return { ok: true, revision: prior.revision, replayed: true };
       }
       const draft = importNativeDraft(this.target().text, readBehaviorSettings({ root: this.root }).claudeGuardEnabled);
+      // Native import owns model/behavior fields, never private grant intent.
+      for (const id of roleIds) for (const key of ['skills', 'mcps'])
+        if (Object.hasOwn(this.private.state.draft.roles[id], key))
+          draft.roles[id][key] = clone(this.private.state.draft.roles[id][key]);
       return this.private.saveLocked({ expectedRevision: body.expectedRevision, mutationId: body.mutationId, draft }, requestHash);
     });
   }
@@ -196,11 +203,25 @@ export class Workbench {
     if (behavior.source === 'blocked') fail('UNSAFE_PATH');
     if (body.mode === 'hot' && (!state.published || state.published.nativeHash !== hash(target.text) ||
       behavior.claudeGuardEnabled !== state.draft.settings.claudeGuardEnabled)) fail('HOT_UNVERIFIED');
+    const { changes, risks, requiredConfirmations } = this.reviewedEffects(projection, content, behavior, state, target);
+    const previewId = crypto.randomUUID();
+    const preview = { previewId, mode: body.mode, revision: state.revision, diffDigest: digest(changes),
+      changes, risks, blockers: state.draft.settings.allowGlobalWrites ? [] : ['READ_ONLY'],
+      requiredConfirmations,
+      writeTarget: this.publicTarget(target), expiresAt: this.now() + 24 * 60 * 60 * 1000,
+      nativeBeforeHash: hash(target.text), nativeSnapshot: target.snapshot,
+      behaviorRevision: behavior.revision, draft: state.draft, assets: content.assets };
+    // Bounded latest preview per saved revision; no full native text is persisted.
+    this.put('workbench-preview.json', preview);
+    return this.publicPreview(preview);
+  }
+  reviewedEffects(projection, content, behavior, state, target) {
     const changes = [...projection.changes, ...content.changes];
     if (behavior.claudeGuardEnabled !== state.draft.settings.claudeGuardEnabled)
       changes.push({ field: 'settings.claudeGuardEnabled', before: behavior.claudeGuardEnabled,
         after: state.draft.settings.claudeGuardEnabled, classification: 'cold' });
     const risks = [];
+    if (projection.entries.some(cell => ['skills', 'mcps'].includes(cell.keys.at(-1)))) risks.push('roleGrants');
     if (!state.published) risks.push('firstTakeover');
     if (state.published && this.publicTarget(target).consent === 'none') risks.push('targetAuthorization');
     if (state.published && state.published.nativeHash !== hash(target.text)) risks.push('externalOverwrite');
@@ -208,16 +229,8 @@ export class Workbench {
       ['command', 'args', 'cwd', 'permissionMode'].some(k => c.field.endsWith(`.${k}`))))
       risks.push('acpExecution');
     if (changes.some(c => c.field === 'settings.claudeGuardEnabled' && c.after)) risks.push('guardEnable');
-    const previewId = crypto.randomUUID();
-    const preview = { previewId, mode: body.mode, revision: state.revision, diffDigest: digest(changes),
-      changes, risks, blockers: state.draft.settings.allowGlobalWrites ? [] : ['READ_ONLY'],
-      requiredConfirmations: [...(this.publicTarget(target).consent === 'none' ? standardConsent : []), ...risks],
-      writeTarget: this.publicTarget(target), expiresAt: this.now() + 24 * 60 * 60 * 1000,
-      nativeBeforeHash: hash(target.text), nativeSnapshot: target.snapshot,
-      behaviorRevision: behavior.revision, draft: state.draft, assets: content.assets };
-    // Bounded latest preview per saved revision; no full native text is persisted.
-    this.put('workbench-preview.json', preview);
-    return this.publicPreview(preview);
+    return { changes, risks,
+      requiredConfirmations: [...(this.publicTarget(target).consent === 'none' ? standardConsent : []), ...risks] };
   }
   publicPreview(p) {
     const { nativeBeforeHash, nativeSnapshot, behaviorRevision, draft, assets, ...value } = p;
@@ -257,6 +270,11 @@ export class Workbench {
         if (p.mode === 'hot') projection = hotProjection(target.text, projection, p.draft, this.runtimeEvidence);
         const content = p.mode === 'hot' ? { text: projection.text, entries: [], changes: [], assets: [] } :
           planContent(this.native, target.text, projection.text);
+        const reviewed = this.reviewedEffects(projection, content, behavior,
+          { ...this.load('workbench-state.json'), draft: p.draft }, target);
+        if (digest(reviewed.changes) !== p.diffDigest || digest(reviewed.changes) !== digest(p.changes) ||
+          digest(reviewed.risks) !== digest(p.risks) ||
+          digest(reviewed.requiredConfirmations) !== digest(p.requiredConfirmations)) fail('STALE_PREVIEW');
         if (digest(content.assets) !== digest(p.assets)) fail('CONFLICT');
         const op = { operationId: body.operationId, mode: p.mode, revision: p.revision, requestHash,
           state: 'pending', code: null, runtime: 'pending', relative: target.relative,

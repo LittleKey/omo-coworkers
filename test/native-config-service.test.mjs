@@ -31,12 +31,12 @@ test('all previous native editing authorities are retired, authenticated and non
       assert.equal((await response.json()).error.code, 'API_RETIRED');
     }
     const snapshot = await (await fetch(url + '/workbench', { headers })).json();
-    assert.equal(snapshot.apiVersion, 4);
-    assert.equal(snapshot.runtimeBinding.applied, 'unverified');
+    assert.equal(snapshot.apiVersion, 5);
+    assert.equal(snapshot.capabilities.restore, false);
     assert.equal((await fetch(url + '/workbench/draft', { method: 'PATCH', headers,
       body: JSON.stringify({ huge: 'x'.repeat(64000) }) })).status, 413);
     assert.equal((await fetch(url + '/workbench/preview', { method: 'POST', headers,
-      body: JSON.stringify({ revision: 0, mode: 'hot' }) })).status, 409);
+      body: JSON.stringify({ revision: 0, mode: 'hot' }) })).status, 400);
     assert.equal(fs.readFileSync(config, 'utf8'), '{"custom":"unchanged"}');
   } finally { await new Promise(resolve => server.close(resolve)); }
 });

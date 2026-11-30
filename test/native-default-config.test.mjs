@@ -1,0 +1,100 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { createHash } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+const base = fileURLToPath(new URL('../openchamber/native-config/', import.meta.url));
+const file = path.join(base, 'defaults/oh-my-opencode-slim.json');
+const read = name => JSON.parse(fs.readFileSync(path.join(base, name), 'utf8'));
+const config = read('defaults/oh-my-opencode-slim.json');
+const env = { CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1', CLAUDE_CODE_DISABLE_BUNDLED_SKILLS: '1',
+  CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '0' };
+const council = { default_preset: 'default', presets: { default: {
+  'gpt-6-astra': { model: 'magpie/auto/gpt-6-astra', variant: 'xhigh' },
+  'gpt-6.1-sol': { model: 'magpie/auto/gpt-6.1-sol', variant: 'xhigh' }
+} } };
+
+test('native default has complete ordinary roles and approved critical invariants', () => {
+  assert.deepEqual(Object.keys(config.agents).sort(), ['orchestrator', 'explorer', 'oracle', 'designer', 'fixer',
+    'observer', 'council', 'councillor', 'document-writer', 'lark-operator'].sort());
+  for (const agent of Object.values(config.agents)) {
+    assert.equal(typeof agent.model, 'string');
+    assert.equal(typeof agent.variant, 'string');
+    for (const key of ['skills', 'mcps']) if (Object.hasOwn(agent, key)) {
+      assert.ok(Array.isArray(agent[key])); assert.ok(agent[key].every(v => typeof v === 'string'));
+    }
+  }
+  assert.deepEqual(config.disabled_agents, []);
+  assert.deepEqual(config.council, council);
+  assert.equal(config.agents.oracle.model, 'magpie/auto/gemini-4-neon');
+  assert.equal(config.agents.councillor.model, 'openai/gpt-6-astra');
+});
+
+test('ACP defaults contain only portable native connection, bounded env and exact managed prompts', () => {
+  assert.deepEqual(Object.keys(config.acpAgents), ['claude', 'antigravity']);
+  for (const [id, command, args] of [['claude', 'claude-agent-acp', []], ['antigravity', 'agy', ['acp']]]) {
+    const expected = { command, args, wrapperModel: 'magpie/auto/gpt-6.1-terra',
+      permissionMode: 'ask', timeoutMs: 3600000, ...(id === 'claude' ? { env } : {}) };
+    for (const key of ['prompt', 'description', 'orchestratorPrompt']) {
+      assert.equal(typeof config.acpAgents[id][key], 'string');
+      assert.ok(config.acpAgents[id][key].length > 0);
+      expected[key] = config.acpAgents[id][key];
+    }
+    assert.deepEqual(config.acpAgents[id], expected);
+  }
+});
+
+test('default is plain native input without private metadata, host paths or embedded resource payloads', () => {
+  assert.deepEqual(Object.keys(config), ['agents', 'disabled_agents', 'acpAgents', 'council']);
+  const text = fs.readFileSync(file, 'utf8');
+  assert.equal(text, JSON.stringify(config, null, 2) + '\n');
+  const forbidden = /^(?:requestedVariant|requestVariant|models|meta|settings|guard|extensions|hooks|\$schema|liveConfigRefresh|presetRouting|sidebar|ANTHROPIC_MODEL|CLAUDE_CODE_EFFORT_LEVEL)$|secret|token|password|credential|api[_-]?key/i;
+  function inspect(value) {
+    if (typeof value === 'string') assert.ok(!/^(?:\/|[A-Za-z]:\\|~\/)|\/home\/|\/Users\//.test(value), value);
+    else if (value && typeof value === 'object') for (const [key, child] of Object.entries(value)) {
+      assert.ok(!forbidden.test(key), key); inspect(child);
+    }
+  }
+  inspect(config);
+  const manifest = read('manifest.json');
+  assert.equal(manifest.prompts.length, 7);
+  for (const prompt of manifest.prompts) {
+    const bytes = fs.readFileSync(path.resolve(base, prompt.source));
+    assert.equal(createHash('sha256').update(bytes).digest('hex'), prompt.sha256, prompt.source);
+    assert.ok(!text.includes(bytes.toString('utf8')), prompt.source);
+  }
+});
+
+test('explicit installed OMO 3.0.8 loader accepts native default and preserves fields after council transform', t => {
+  const installed = process.env.OMO_SLIM_PACKAGE_ROOT;
+  if (!installed) return t.skip('OMO_SLIM_PACKAGE_ROOT not supplied; installed loader parity unavailable');
+  assert.equal(JSON.parse(fs.readFileSync(path.join(installed, 'package.json'))).version, '3.0.8');
+  const fixtureBase = fileURLToPath(new URL('../.opencode/work/native-json-defaults/fixtures/', import.meta.url));
+  fs.mkdirSync(fixtureBase, { recursive: true });
+  const root = fs.mkdtempSync(path.join(fixtureBase, 'loader-'));
+  const target = path.join(root, 'oh-my-opencode-slim.json');
+  fs.copyFileSync(file, target);
+  const script = `import assert from 'node:assert/strict';
+    import fs from 'node:fs'; import {pathToFileURL} from 'node:url';
+    const native=await import(pathToFileURL(${JSON.stringify(path.join(installed, 'dist/chunks/plugin-3x21gfn2.js'))}));
+    const source=JSON.parse(fs.readFileSync(${JSON.stringify(target)},'utf8'));
+    const loaded=native.loadPluginConfigFromPath(${JSON.stringify(target)});
+    assert.deepEqual(loaded.agents,source.agents);
+    assert.deepEqual(loaded.disabled_agents,[]);
+    assert.deepEqual(loaded.acpAgents,source.acpAgents);
+    assert.equal(loaded.council.default_preset,'default');
+    assert.deepEqual(Object.keys(loaded.council.presets.default),Object.keys(source.council.presets.default));
+    for(const [id,seat] of Object.entries(source.council.presets.default)) {
+      assert.deepEqual(loaded.council.presets.default[id],{...seat,prompt:undefined,models:[{id:seat.model,variant:seat.variant}]});
+    }`;
+  const result = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
+    cwd: root, env: { PATH: process.env.PATH, HOME: root, TMPDIR: root, TMP: root, TEMP: root,
+      XDG_CACHE_HOME: root, XDG_CONFIG_HOME: root, XDG_DATA_HOME: root, XDG_STATE_HOME: root,
+      OPENCODE_CONFIG_DIR: root, OMO_DISABLE_POSTHOG: '1' }, encoding: 'utf8', timeout: 10000
+  });
+  assert.equal(result.error, undefined);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+});

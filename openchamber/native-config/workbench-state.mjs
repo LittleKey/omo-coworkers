@@ -14,9 +14,28 @@ export const exact = (v, keys, required = keys) => object(v) && Object.keys(v).e
 const text = v => typeof v === 'string' && v.length <= 2048 && !/[\u0000-\u001f\u007f]/u.test(v);
 const clone = v => structuredClone(v);
 export const digest = v => crypto.createHash('sha256').update(JSON.stringify(v)).digest('hex');
-export function initialDraft() {
+const ordinaryIds = roleIds.filter(id => !acp.includes(id));
+export function validateRoleGrantDefaults(value) {
+  if (!exact(value, ['format', 'roles']) || value.format !== 1 || !exact(value.roles, ordinaryIds)) fail('INVALID_VALUE');
+  for (const role of Object.values(value.roles)) {
+    if (!exact(role, ['skills', 'mcps'], [])) fail('INVALID_VALUE');
+    for (const grants of Object.values(role))
+      if (!Array.isArray(grants) || !Array.from(grants).every(text)) fail('INVALID_VALUE');
+  }
+  if (Buffer.byteLength(JSON.stringify(value)) > 50000) fail('TOO_LARGE');
+  return clone(value);
+}
+const roleGrantDefaults = validateRoleGrantDefaults(JSON.parse(fs.readFileSync(new URL('./recommended-role-grants.json', import.meta.url), 'utf8')));
+function withGrantDefaults(draft) {
+  const result = validateDraft(draft);
+  for (const id of ordinaryIds) for (const [key, value] of Object.entries(roleGrantDefaults.roles[id]))
+    if (!Object.hasOwn(result.roles[id], key)) result.roles[id][key] = clone(value);
+  return validateDraft(result);
+}
+export function initialDraft({ grantDefaults = true } = {}) {
   return { recommendationsEnabled: true, recommendationVersion: recommendations.version,
     roles: Object.fromEntries(roleIds.map(id => [id, { enabled: true, ...recommendations.roles[id],
+      ...(grantDefaults ? clone(roleGrantDefaults.roles[id] ?? {}) : {}),
       ...(acp.includes(id) ? { command: id === 'claude' ? 'claude-agent-acp' : 'agy',
         args: id === 'claude' ? [] : ['acp'], permissionMode: 'ask', timeoutMs: 3600000,
         ...(id === 'claude' ? { behaviorEnv: { CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1',
@@ -31,11 +50,14 @@ export function validateDraft(draft) {
   for (const id of roleIds) {
     const r = draft.roles[id], fields = acp.includes(id) ?
       ['enabled', 'wrapperModel', 'requestedVariant', 'command', 'args', 'cwd', 'permissionMode', 'timeoutMs', 'behaviorEnv'] :
-      ['enabled', 'model', 'variant'];
+      ['enabled', 'model', 'variant', 'skills', 'mcps'];
     if (!exact(r, fields, ['enabled']) || typeof r.enabled !== 'boolean' ||
       ['orchestrator', 'councillor'].includes(id) && !r.enabled) fail('INVALID_VALUE');
     for (const key of ['model', 'variant', 'wrapperModel', 'requestedVariant', 'command', 'cwd'])
       if (Object.hasOwn(r, key) && !text(r[key])) fail('INVALID_VALUE');
+    for (const key of ['skills', 'mcps'])
+      if (Object.hasOwn(r, key) && (!Array.isArray(r[key]) ||
+        !Array.from(r[key]).every(text))) fail('INVALID_VALUE');
     if (r.args !== undefined && (!Array.isArray(r.args) || r.args.length > 128 || !r.args.every(text))) fail('INVALID_VALUE');
     if (r.permissionMode !== undefined && !['ask', 'allow', 'reject'].includes(r.permissionMode)) fail('INVALID_VALUE');
     if (r.timeoutMs !== undefined && (!Number.isSafeInteger(r.timeoutMs) || r.timeoutMs < 0 || r.timeoutMs > 2147483647)) fail('INVALID_VALUE');
@@ -99,7 +121,7 @@ export class WorkbenchState {
       try { this.state = JSON.parse(fs.readFileSync(this.file, 'utf8')); } catch { fail('RECOVERY_REQUIRED'); }
       validateState(this.state);
     } else {
-      this.state = { version: 1, revision: 0, draft: validateDraft(initialize()), mutations: [], published: null,
+      this.state = { version: 1, revision: 0, draft: withGrantDefaults(initialize()), mutations: [], published: null,
         recommendationBase: clone(recommendations) };
       this.persist(this.state);
     }
@@ -126,7 +148,8 @@ export class WorkbenchState {
     try { this.state = validateState(JSON.parse(fs.readFileSync(this.file, 'utf8'))); }
     catch { fail('RECOVERY_REQUIRED'); }
     return { revision: this.state.revision, draft: clone(this.state.draft), published: clone(this.state.published),
-      recommendations: clone(recommendations), recommendationBase: clone(this.state.recommendationBase ?? null) };
+      recommendations: clone(recommendations), recommendationBase: clone(this.state.recommendationBase ?? null),
+      roleGrantDefaults: clone(roleGrantDefaults) };
   }
   setPublished(receipt) {
     return this.paths.withLock(() => {

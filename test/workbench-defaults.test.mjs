@@ -39,7 +39,7 @@ test('new defaults project finite portable native leaves while preserving extern
   }
   assert.deepEqual(after.disabled_agents, []);
   assert.ok(result.entries.every(({ keys }) => keys[0] === 'disabled_agents' ||
-    keys[0] === 'agents' && ['model', 'variant'].includes(keys[2]) ||
+    keys[0] === 'agents' && ['model', 'variant', 'skills', 'mcps'].includes(keys[2]) ||
     keys[0] === 'acpAgents' && ['wrapperModel', 'command', 'args', 'cwd', 'permissionMode', 'timeoutMs', 'env'].includes(keys[2])));
   native.acpAgents.claude.env.CLAUDE_CODE_DISABLE_CLAUDE_MDS = 'custom';
   assert.throws(() => projectDraft(JSON.stringify(native), draft), e => e.code === 'INVALID_VALUE');

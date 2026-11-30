@@ -1,21 +1,33 @@
 # omo-coworkers
 
-`omo-coworkers` **8.0.3**（待用户实机测试版；当前恢复旧版宿主 CLI 模型获取方式并已完成仓库离线单测与代码及文档静态复审，未执行安装、真实 CLI 探测或实机运行态验证）是面向 OpenChamber 的扩展包，包含响应式配置工作台面板（`角色` / `设置`）、宿主配置服务、扩展行为插件及随包技能。包清单声明 OpenChamber `>=2.8.0`、Node `>=20`，服务运行于宿主侧（`runtime: "host"`），**已移除 `provides: ["opencode"]` 代理权限声明**。
+`omo-coworkers` 是面向 OpenChamber（`>=2.8.0`，Node `>=20`）的配置工作台扩展，用于在面板中管理个人 `oh-my-opencode-slim` 配置，包含响应式面板（`角色` / `设置`）、宿主侧配置服务（`runtime: "host"`）、OpenCode 行为插件与随包技能。
 
-## 能力与当前实现边界
+开发者通过 `角色` 页只读查看当前直接定义的角色与本地 CLI 模型参考，在 `设置` 页编辑完整原生 JSON / JSONC 配置：
 
-- **双页工作台与私有草稿**：主界面仅保留 `角色` 与 `设置` 两页（右上角标识 `全局 OMO` 与 `待重载` 徽标），适配桌面端与移动端（`<560px`）。有效编辑经 300ms 防抖自动保存至服务私有状态文件（`OPENCHAMBER_SERVICE_DATA_DIR/workbench-state.json`），采用单调修订号、幂等 `mutationId` 与 `STALE_REVISION` 冲突保护。**保存私有草稿不会改写原生配置或改变运行态**；未通过校验的输入保留在界面中，暂不落盘。
-- **12 角色平级配置与内置推荐**：平级管理 12 个真实 OMO 角色（`orchestrator`、`explorer`、`oracle`、`designer`、`fixer`、`observer`、`council`、`councillor`、`document-writer`、`lark-operator`、`claude`、`antigravity`）。`orchestrator` 与 `councillor` 不可停用；`observer` 默认停用；`council` 席位与预设保持只读，通用 `councillor` 模型不会扇出覆盖各席位。内置推荐配比（`recommended-models.json` `8.0.2`，含 `oracle` 默认 `magpie/agy-cli/gemini-4-neon` / `high`、`orchestrator` 默认 `openai/gpt-6-astra` / `low` 等）直接物化到私有草稿中，支持单角色恢复、全局停用推荐（保留当前已选值）、批量恢复及带基线比对的推荐更新；**不支持复杂 `preset.extends`、`inheritModelFrom` 或双源冲突配置**（遇到时阻断并返回 `COMPLEX_MODEL_SOURCE`）。
-- **ACP 代理与有限环境开关**：`claude` 与 `antigravity` 明确区分外层 `包装层模型`（`wrapperModel`）与外部运行时决定的只读 `内部模型`；`requestedVariant` 仅作为工作台私有草稿意向保留，**在严格 OMO 校验下不会写入原生 `acpAgents`**。支持 6 项原生字段（`command`、`args`、`cwd`、`wrapperModel`、`timeoutMs`、`permissionMode`）；私有草稿允许暂存未完成编辑，但预览与发布前投影会严格校验合法的 `wrapperModel`（`provider/model` 格式）、非空 `command` 与非空白 `cwd`（否则以 `INVALID_CONFIG` 阻断）。仅 `claude` 保留 3 个指定 `behaviorEnv` 开关及独立的全局 `claudeGuard` 开关（`behavior.json`）。不提供任意环境变量或凭据编辑器。
-- **扩展权威与个人内容保护**：发布时仅投影有限托管字段及 `manifest.json` 冻结的 7 份提示词文件与路由定义（随包提供 `maintaining-product-engineering-docs`、`domain-modeling`、`humanizer` 三项技能，字节与清单哈希冻结）。扩展不捆绑、不安装 `oh-my-opencode-slim` 或第三方依赖，由用户个人 `dotfiles` / `opencode.json` 预置。若检测到未识别的个人提示词文件、自定义正文或内联覆盖，一律阻断（`PERSONAL_CONTENT_BLOCKED`）而不猜测或覆盖；非托管配置项、额外技能与 `opencode.json` 原样保留。
-- **显式冷发布、目标确认与恢复**：`允许写入全局配置` **默认关闭**（开启前仍可预览差异与导出备份），且执行写入前会在私有锁下复核最新开关状态（若期间关闭则撤销旧预览授权并返回 `READ_ONLY`）。仅允许写入服务默认配置根（`$XDG_CONFIG_HOME/opencode` 或 `~/.config/opencode` 下的 `oh-my-opencode-slim.json`/`.jsonc`），不接受浏览器路径或目录上下文推断。`发布` 先执行无副作用差异预览（24 小时有效），并在首次接管、目标路径/文件变更、外部修改覆盖、ACP 可执行/权限变更及启用 `claudeGuard` 时要求手动勾选风险确认；目标不变且无风险的常规发布只需一次点击确认。写入前先落盘多文件 WAL（台账上限 4096 次变更 / 128 条操作记录，不自动淘汰）；写锁支持确认原持有进程已退出（`ESRCH` 且锁文件未变）后的安全清理，存活或未知持有者仍快速阻断。仅在明确收到服务端 pre-WAL 拒收凭据（`operationStarted: false`）时清除待查句柄并要求重新预览；其余超时、404 或结果未知一律锁定并发写入并保留 `查询状态`，不可盲目重试。旧版 v3 写入接口已退役并返回 `410 API_RETIRED`。
-- **宿主 CLI 模型目录与内存缓存**：已移除插件 RPC 发布器、SSE 订阅、磁盘目录快照与 `opencode` 代理权限，恢复由宿主服务按请求携带的 `directory` 并行执行两条固定命令 `opencode models` 与 `opencode api GET /api/model?location[directory]=...`（`shell: false`、请求 `cwd`、`URLSearchParams` 编码、共同 **18 秒**超时预算、单命令 **1 MiB** 上限，`SIGKILL` 仅作用于直接 CLI 子进程）。完整成功结果按目录在内存中缓存 **60 秒**（最多 16 个目录 LRU、同目录请求合并，并发未缓存目录上限 16 路，超限返回 `CATALOG_BUSY`）。合并 `variants` 时优先按 `Model.Info.id`（缺失时回退 `modelID`）采集 `variant.id`，且要求响应 `location.directory` 经 Linux `path.normalize` 与请求目录词法一致；缺失或不匹配时保留 `models` 列表、清空 `variants` 且不写成功缓存。完整保留多 `/` 不透明 ID 与草稿已有引用。**边界告知**：CLI 继承用户环境（不转储或记录凭据），其官方解析器可能发现或自动启动本地 OpenCode 服务；词法路径一致与 `provenance: "unverified"` 均**不证明**与当前 OpenChamber 运行时、Magpie 可见性或完整 `variants` 一致。
-- **与设计文档（`docs/configuration-workbench-design.md`）的已知偏差与运行态边界**：`docs/configuration-workbench-design.md` 作为已批准历史设计原样保留，当前 `8.0.3` 实现边界如下：
-  1. **模型目录采用宿主 CLI 而非插件 SSE + 磁盘持久化**：为避免多余的 `opencode` 代理授权，当前改为请求级 `opencode` CLI 并行查询与 60 秒内存缓存（不同于设计文档 §5 / §9.1 的插件 RPC/SSE 推送与磁盘 SWR 规划）。
-  2. **生产环境不提供热刷新（`hotApply: false`）**：虽已在隔离 OMO `3.0.8` 导出函数夹具中验证 `liveConfigRefresh` 机制，但生产环境中缺乏受信任的运行时版本/根目录/无遮蔽/注册证明及公开运行时 ACK 桥接，因此工作台不启用 §9.1 的 `保存生效` 热按钮，所有变更均需冷发布并经宿主手动重载（顶栏标 `待重载`）。
-  3. **`允许写入全局配置` 默认关闭**（有别于 §6.2 默认开启的描述），需显式开启后方可执行发布。
-  4. **`发布后自动重载` 保持禁用**：OpenChamber SDK 2.8.1 未提供公开重载或重启接口。
-  5. **`诊断日志` 仅为本页内存元数据**：默认关闭、30 分钟自动失效、刷新即清空，**尚未接入持久日志目录**（`diagnosticLogging: false`），不记录配置正文、环境变量或凭据。
-  6. **安全与验证状态**：宿主服务 `runtime: "host"` 拥有当前用户完整 Node 权限，**不是操作系统沙箱**；当前 `8.0.3` 已完成独立普通正确性、安全、隐私及流程边界静态复审（**PASS**），仓库离线全套单测 **197/197**（含已安装宿主清单解析校验与隔离 Chromium 主题夹具，CLI 均为模拟注入）已通过。上述静态复审与离线模拟测试**不作为**真实 `opencode` CLI、真实 OpenChamber 宿主授权、实机浏览器或外部 OpenCode+OMO 运行态证明。
+- **默认配置源**：[openchamber/native-config/defaults/oh-my-opencode-slim.json](openchamber/native-config/defaults/oh-my-opencode-slim.json)（内置 10 个普通角色、2 个便携 ACP 代理、`disabled_agents`、`council` 默认席位与随包提示词路由）。
+- **扩展私有草稿**：保存于 `$OPENCHAMBER_SERVICE_DATA_DIR/native-v1/`。
+- **全局写入目标**：默认配置根（`$XDG_CONFIG_HOME/opencode` 或 `~/.config/opencode`）下的 `oh-my-opencode-slim.jsonc`（优先）或 `oh-my-opencode-slim.json`。
 
-详细安装、操作、恢复与停止托管步骤见 [INSTALL.md](INSTALL.md)；源码结构、哈希与验证记录见 [SOURCES.md](SOURCES.md)。
+## 核心能力与边界
+
+- **双页直编与私有草稿**：
+  - `角色` 页仅展示当前草稿直接解析的 `agents` / `acpAgents` 与模型目录参考，不展平预设也不提供逐字段表单。
+  - `设置` 页提供完整原生文本编辑、显式 `查看内置默认` / `重置为内置默认` / `导入全局为草稿`、默认关闭的 `允许写入全局配置` 与 `claudeGuard` 开关，以及默认关闭的仅内存诊断元数据。
+  - 编辑器支持防抖自动保存未完成的文本到私有草稿；扩展升级不会改写已有 `native-v1/` 草稿，旧版 v4 状态与自定义备份保持原位且不自动导入。
+- **手动复制导出**：`导出草稿原文` 会打开纯文本弹窗，**需由用户手动复制并在写盘或卸载前自行保存为本地文件**（不提供浏览器自动下载或服务端文件导出）。
+- **严格校验与整份覆盖发布**：
+  - 预览与写盘前依据随包 OMO `3.0.8` 规则执行严格校验（严于运行态宽容加载器），不宣称未来版本兼容或运行态可用。
+  - 发布按预览固定的完整原文整体覆盖全局目标文件，删除草稿中缺失的键并替换原有注释；**不保存全局旧值、不自动创建写前备份、也不提供自动回滚**。
+  - 写盘先校验并补齐 7 份冻结外部提示词文件，再覆盖原生配置文件，最后单独更新 `.omo-coworkers/behavior.json`（非原子整体，中途失败须手动排查恢复）；完成后须手动重载 OpenCode 并核验。
+- **宿主权限与 CLI 目录**：
+  - 扩展不含 `provides: ["opencode"]` 代理权限；`runtime: "host"` 以当前用户完整 Node 权限运行，**不是操作系统沙箱**。
+  - 模型目录按请求目录调用本地 `opencode` CLI（`source: "host-cli"`、`provenance: "unverified"`），不证明当前 OpenChamber 运行时或 `PATH` 可用性。
+
+## 当前验证状态与文档索引
+
+- **当前状态**：`8.0.3`（API v5）处于仓库未提交、未安装、未发布状态（不构成发布授权）。独立 Oracle 终审复审（第 2/2 轮）已在普通正确性、安全/隐私/权限及持久化与恢复边界均给出 **PASS**（`R1`–`R6` 均已闭环验证）；此后仓库全套离线单测执行 1 次退出码 `0`，**261 项共 260 项通过、0 项失败、1 项跳过**（显式选用已安装 `oh-my-opencode-slim@3.0.8` 与 `openchamber@2.8.1` 解析夹具；唯一跳过为需自备 `WORKBENCH_PLAYWRIGHT` 的可选浏览器 CSS 对比度/调色板检查，未声称通过）。已选 8 项全局配置与提示词哈希未变、dotfiles 保持干净，但**真实宿主加载、真实 CLI/模型/ACP 执行、手动重载生效及实机视觉均尚待验证**。
+- **详细文档**：
+  - 操作流程、字节/容量上限、确认项、恢复边界与停止托管卸载步骤见 [INSTALL.md](INSTALL.md)。
+  - 源码结构、API/模块摘要、测试基线与历史来源见 [SOURCES.md](SOURCES.md)。
+  - 设计演进与原生重构说明见 [docs/configuration-workbench-design.md](docs/configuration-workbench-design.md)（第 9.2 节取代第 1–9.1 节）。
+  - 默认配置 68 项历史基线及现行归属说明见 [docs/default-configuration-checklist.md](docs/default-configuration-checklist.md)。

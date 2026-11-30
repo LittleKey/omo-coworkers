@@ -1,13 +1,14 @@
 import { parse, edit, NativeError } from './generator.mjs';
 import { validateDraft, roleIds, initialDraft } from './workbench-state.mjs';
 import { modelSource } from './workbench-sources.mjs';
+import { grantSource } from './workbench-grant-sources.mjs';
 const object = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 const fail = code => { throw new NativeError(code); };
 const at = (v, keys) => keys.reduce((value, key) => value?.[key], v);
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 export function importNativeDraft(text, guardEnabled = false) {
-  const native = parse(text), draft = initialDraft();
+  const native = parse(text), draft = initialDraft({ grantDefaults: false });
   if (native.disabled_agents !== undefined && (!Array.isArray(native.disabled_agents) ||
     native.disabled_agents.some(v => typeof v !== 'string'))) fail('INVALID_CONFIG');
   for (const id of roleIds) {
@@ -70,6 +71,8 @@ export function projectDraft(text, draft) {
     if (!isAcp) {
       if (!role.model) fail('INVALID_CONFIG');
       const model = modelSource(native, id, 'model'), variant = modelSource(native, id, 'variant');
+      for (const key of ['skills', 'mcps'])
+        if (Object.hasOwn(role, key)) set(grantSource(native, id, key).keys, role[key]);
       set(model.keys, role.model);
       if (role.variant) set(variant.keys, role.variant);
       else {

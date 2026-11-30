@@ -139,7 +139,7 @@ test('HTTP v4 authenticates, retires old writers and separates catalog selector 
     assert.equal((await fetch(base + '/workbench')).status, 401);
     assert.equal((await call('/config', { method: 'PATCH', body: '{}' })).status, 410);
     const before = await (await call('/workbench')).json();
-    assert.equal(before.draft.settings.allowGlobalWrites, false);
+    assert.equal(before.settings.allowGlobalWrites, false);
     const response = await call('/workbench/context', { method: 'POST', body: JSON.stringify({ directory: '/claimed/catalog' }) });
     assert.equal(response.status, 200); assert.equal(context, '/claimed/catalog');
     const after = await (await call('/workbench')).json();

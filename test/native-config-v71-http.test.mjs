@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createService } from '../openchamber/service/main.mjs';
 
-test('v4 HTTP preserves ACP finite settings, independent guard, and risk consent', async () => {
+test('v5 explicit native import preserves ACP native fields and whole-file publication consent', async () => {
   const base = path.resolve('.opencode/work/workbench-fixtures');
   fs.mkdirSync(base, { recursive: true, mode: 0o700 });
   const root = fs.mkdtempSync(path.join(base, 'acp-http-'));
@@ -21,22 +21,22 @@ test('v4 HTTP preserves ACP finite settings, independent guard, and risk consent
     return { status:response.status, body:await response.json() };
   };
   try {
+    assert.equal((await call('/workbench/import-native',{expectedRevision:0,mutationId:'http_import_1',confirm:true})).status,200);
     const snapshot = (await call('/workbench')).body;
-    assert.equal(snapshot.draft.roles.claude.permissionMode, 'reject');
-    assert.equal(snapshot.draft.roles.claude.timeoutMs, 2147483647);
-    assert.equal(JSON.stringify(snapshot).includes('fixture-secret'), false);
-    const draft = snapshot.draft;
-    draft.settings.allowGlobalWrites = true;
-    // The user must choose a wrapper before publishing an imported entry without one.
-    Object.assign(draft.roles.claude, { wrapperModel:'fixture/wrapper',args:['new'],cwd:'relative',permissionMode:'ask',
-      behaviorEnv:{CLAUDE_CODE_DISABLE_CLAUDE_MDS:'1'},requestedVariant:'unsupported-intent' });
-    assert.equal((await call('/workbench/draft', {expectedRevision:0,mutationId:'http_save_1',draft},'PATCH')).status,200);
-    const previewResponse = await call('/workbench/preview',{revision:1,mode:'publish'});
+    const draft = JSON.parse(snapshot.draft.text);
+    assert.equal(draft.acpAgents.claude.permissionMode, 'reject');
+    assert.equal(draft.acpAgents.claude.timeoutMs, 2147483647);
+    assert.equal(draft.acpAgents.claude.env.TOKEN, 'fixture-secret');
+    Object.assign(draft.acpAgents.claude, {wrapperModel:'fixture/wrapper',args:['new'],cwd:'relative',permissionMode:'ask'});
+    draft.acpAgents.claude.env.CLAUDE_CODE_DISABLE_CLAUDE_MDS='1';
+    assert.equal((await call('/workbench/draft', {expectedRevision:1,mutationId:'http_save_1',text:JSON.stringify(draft),
+      settings:{allowGlobalWrites:true,claudeGuardEnabled:false}},'PATCH')).status,200);
+    const previewResponse = await call('/workbench/preview',{revision:2,mode:'publish'});
     assert.equal(previewResponse.status,200);
     const preview = previewResponse.body;
-    assert.ok(preview.requiredConfirmations.includes('acpExecution'));
+    assert.ok(preview.requiredConfirmations.includes('wholeFileOverwrite'));
     assert.equal(JSON.stringify(preview).includes('fixture-secret'),false);
-    const request = { operationId:'http_operation_1',previewId:preview.previewId,revision:1,
+    const request = { operationId:'http_operation_1',previewId:preview.previewId,revision:2,
       diffDigest:preview.diffDigest,targetId:preview.writeTarget.targetId,confirmations:[] };
     assert.equal((await call('/workbench/operations',request)).status,409);
     request.confirmations=preview.requiredConfirmations;

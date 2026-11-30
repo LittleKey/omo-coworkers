@@ -1,3 +1,4 @@
+#native-text{display:block;margin-top:8px;min-height:360px;resize:vertical;font-family:var(--oc-mono,monospace);line-height:1.5;tab-size:2}#native-text[aria-invalid=true]{border-color:var(--oc-error,var(--fg))}.settings section>button{margin:8px 6px 0 0}.detail>button{margin:8px 6px 0 0}.detail pre{max-height:50dvh;overflow:auto}
 /* SDK muted is foreground; mutedSurface/subtle are surfaces. Keep host pairs together.
    light-dark() follows the SDK's inline color-scheme, not an overriding OS media rule. */
 :root{

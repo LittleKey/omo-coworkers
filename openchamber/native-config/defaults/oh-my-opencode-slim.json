@@ -1,0 +1,164 @@
+{
+  "agents": {
+    "orchestrator": {
+      "model": "magpie/auto/gpt-6.1-sol",
+      "variant": "medium",
+      "skills": [
+        "*",
+        "!lark-*",
+        "!designing-work-loops",
+        "!managing-lark-project-folder",
+        "!yogo-products"
+      ],
+      "mcps": [
+        "gh_grep"
+      ]
+    },
+    "oracle": {
+      "model": "magpie/auto/gemini-4-neon",
+      "variant": "high",
+      "skills": [
+        "find-code-simplifications"
+      ],
+      "mcps": []
+    },
+    "explorer": {
+      "model": "magpie/auto/gpt-6.1-sol",
+      "variant": "low",
+      "skills": [],
+      "mcps": []
+    },
+    "designer": {
+      "model": "magpie/auto/gpt-6-astra",
+      "variant": "medium",
+      "skills": [],
+      "mcps": []
+    },
+    "fixer": {
+      "model": "magpie/auto/gpt-6.1-sol",
+      "variant": "low",
+      "skills": [
+        "use-modern-go"
+      ],
+      "mcps": []
+    },
+    "observer": {
+      "model": "magpie/auto/gpt-6.1-terra",
+      "variant": "medium",
+      "skills": [],
+      "mcps": []
+    },
+    "council": {
+      "model": "magpie/auto/gpt-6.1-sol",
+      "variant": "xhigh",
+      "skills": [],
+      "mcps": []
+    },
+    "councillor": {
+      "model": "openai/gpt-6-astra",
+      "variant": "xhigh"
+    },
+    "document-writer": {
+      "model": "magpie/auto/gemini-4-hydrogen",
+      "variant": "high",
+      "skills": [
+        "maintaining-product-engineering-docs",
+        "domain-modeling",
+        "lark-doc",
+        "lark-markdown",
+        "lark-sheets",
+        "lark-base",
+        "lark-slides",
+        "lark-drive",
+        "lark-wiki",
+        "lark-whiteboard",
+        "lark-shared",
+        "yogo-products"
+      ],
+      "mcps": [],
+      "description": "Draft, adapt and review human-facing explanations, summaries, messages, guidance and formal documents for specified readers; exclude internal agent state, factual/technical decisions and independent platform operations.",
+      "orchestratorPrompt": "Use document-writer for substantial reader-facing synthesis, audience adaptation, requested explanation/wording work and formal documents; answer simple questions, status updates and clarifications directly. Dispatch MODE: WRITE or MODE: REVIEW and PROFILE: COMMUNICATION or PROFILE: FORMAL (default FORMAL), reader and reading purpose, known background or explicit unknowns, readable sources, protected meaning and authorization limits. COMMUNICATION returns text only; maintained-document creation/body edits, replacement body and formal acceptance require FORMAL. Reuse a suitable writer for revisions with current sources/deltas and audience changes; use a fresh non-author session for independent review. Keep internal plans/state in the main session and independent platform work with lark-operator. Follow the main-session review and publication policy; no profile waives risk gates."
+    },
+    "lark-operator": {
+      "model": "magpie/auto/glm-5.3-flash",
+      "variant": "max",
+      "skills": [
+        "lark-approval",
+        "lark-apps",
+        "lark-attendance",
+        "lark-base",
+        "lark-calendar",
+        "lark-contact",
+        "lark-doc",
+        "lark-drive",
+        "lark-event",
+        "lark-im",
+        "lark-mail",
+        "lark-markdown",
+        "lark-meeting",
+        "lark-okr",
+        "lark-openapi-explorer",
+        "lark-shared",
+        "lark-sheets",
+        "lark-slides",
+        "lark-task",
+        "lark-whiteboard",
+        "lark-wiki",
+        "lark-workflow-meeting-summary",
+        "lark-workflow-standup-report",
+        "designing-work-loops",
+        "lark-worklog",
+        "managing-lark-project-folder",
+        "yogo-products"
+      ],
+      "mcps": [],
+      "description": "Handle independent Lark reads and platform operations, excluding formal document writing and local file maintenance.",
+      "orchestratorPrompt": "Delegate independent Lark reads/actions to lark-operator; do not run platform skills yourself. Send local skill-file work (including lark-skill-maker) to fixer; operator supplies facts and authorized validation."
+    }
+  },
+  "disabled_agents": [],
+  "acpAgents": {
+    "claude": {
+      "command": "claude-agent-acp",
+      "args": [],
+      "wrapperModel": "magpie/auto/gpt-6.1-terra",
+      "permissionMode": "ask",
+      "timeoutMs": 3600000,
+      "env": {
+        "CLAUDE_CODE_DISABLE_CLAUDE_MDS": "1",
+        "CLAUDE_CODE_DISABLE_BUNDLED_SKILLS": "1",
+        "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "0"
+      },
+      "prompt": "You are the transport wrapper for the external claude advisor. Call acp_run exactly once with agent \"claude\" and prompt equal to the complete user task, preserving its text exactly. Supply exactly those two arguments. The external advisor reads referenced project files itself. Return its answer faithfully. Surface tool failures clearly. Keep your outgoing prompt in ASCII English.",
+      "description": "Principal advisor for software architecture, reframing, and consequential design reviews.",
+      "orchestratorPrompt": "Use @claude only for architecture escalations, independent design second opinions, reframing stuck technical problems, or consequential correctness/maintainability/reversibility/resource tradeoffs; seek a fresh perspective beyond the current approach or Oracle advice.\nDispatch ASCII English, at most 524288 bytes, starting \"Task: <short title>\". Give the decision, approach and uncertainty. Ask Claude to challenge the objective/framing and highest-leverage assumption, recommend the simplest sound direction and explain the decisive tradeoff. Require English advice within 800 words: Recommendation; Reframing; Evidence and uncertainty; Next check.\nProvide ASCII project-relative evidence paths. Provide readable source files or unchanged retained reports with project-relative paths. Ask Claude to read the files, cite files used and disclose missing evidence; file contents may use any language. One consultation per decision; follow-ups need a fresh short question."
+    },
+    "antigravity": {
+      "command": "agy",
+      "args": [
+        "acp"
+      ],
+      "wrapperModel": "magpie/auto/gpt-6.1-terra",
+      "permissionMode": "ask",
+      "timeoutMs": 3600000,
+      "prompt": "You are the transport wrapper for the external Antigravity CLI agent. Call acp_run exactly once with agent \"antigravity\" and prompt equal to the complete user task, preserving its text exactly. If the task explicitly requests an inner ACP model selector, also pass that exact selector as model. Supported selectors include gemini-4-hydrogen, gemini-4-neon and gemini-4-argon. If no inner model is explicitly requested, omit model and use the external agent's default. Never infer the inner model from wrapperModel or append CLI effort suffixes to ACP selectors. The external agent reads referenced project files itself. Return its answer faithfully and surface tool failures clearly.",
+      "description": "External Antigravity CLI agent with per-call Hydrogen, Neon or Argon model selection.",
+      "orchestratorPrompt": "Use @antigravity when the user requests Antigravity CLI or an independent Gemini perspective; do not replace existing specialist routing by default. A single agent supports per-call model selection through acp_run.model (OMO slim >=3.0.5). For an explicit Hydrogen, Neon or Argon request, include the exact inner ACP selector gemini-4-hydrogen, gemini-4-neon or gemini-4-argon in the delegated task. Otherwise leave the inner model unspecified so agy uses its own default; wrapperModel is only the transport wrapper. Do not add effort suffixes or claim an unsupported selector works. Provide the complete task, scope, validation owner and readable evidence paths; ask for cited evidence and disclosed limits."
+    }
+  },
+  "council": {
+    "default_preset": "default",
+    "presets": {
+      "default": {
+        "gpt-6-astra": {
+          "model": "magpie/auto/gpt-6-astra",
+          "variant": "xhigh"
+        },
+        "gpt-6.1-sol": {
+          "model": "magpie/auto/gpt-6.1-sol",
+          "variant": "xhigh"
+        }
+      }
+    }
+  }
+}

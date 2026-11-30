@@ -2,7 +2,7 @@
   "name": "omo-coworkers",
   "version": "8.0.3",
   "type": "module",
-  "description": "OpenChamber capability panel with focused coworker role settings, explicit project-content adoption, and native skills and plugin contributions.",
+  "description": "OpenChamber native OMO configuration workbench with private JSON/JSONC drafts, explicit whole-file publication, and native skills and plugin contributions.",
   "license": "MIT",
   "keywords": [
     "opencode",

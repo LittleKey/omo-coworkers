@@ -11,12 +11,12 @@ test("only finite workbench routes cross the bridge; retired generic writers nev
 })
 test("all mutation routes serialize whole JSON exactly once at SDK boundary and enforce bytes",async()=>{
   const calls=[],host={serviceRequest:async input=>{calls.push(input);assert.equal(typeof input.body,"string");return {status:200,body:{ok:true}}}}
-  for(const [method,path]of [["PATCH","/workbench/draft"],["POST","/workbench/import-native"],["POST","/workbench/context"],["POST","/workbench/preview"],["POST","/workbench/operations"]]){
+  for(const [method,path]of [["PATCH","/workbench/draft"],["POST","/workbench/import-native"],["POST","/workbench/reset-defaults"],["POST","/workbench/context"],["POST","/workbench/preview"],["POST","/workbench/operations"]]){
     const body={text:'中文 "quoted"',enabled:false,optional:null}
     await request(host,method,path,body);assert.deepEqual(JSON.parse(calls.at(-1).body),body)
   }
   await assert.rejects(request(host,"PATCH","/workbench/draft",{text:"中".repeat(21000)}),/请求过大/)
-  assert.equal(calls.length,5)
+  assert.equal(calls.length,6)
 })
 test("server numeric expiry and safe operation lookup only",async()=>{
   assert.equal(usablePreview({previewId:"p"}),false)

@@ -1,0 +1,39 @@
+{
+  "format": 1,
+  "roles": {
+    "orchestrator": {
+      "skills": ["*", "!lark-*", "!designing-work-loops", "!managing-lark-project-folder", "!yogo-products"],
+      "mcps": ["gh_grep"]
+    },
+    "oracle": {
+      "skills": ["find-code-simplifications"],
+      "mcps": []
+    },
+    "explorer": {"skills": [], "mcps": []},
+    "designer": {"skills": [], "mcps": []},
+    "fixer": {"skills": ["use-modern-go"], "mcps": []},
+    "observer": {"skills": [], "mcps": []},
+    "council": {"skills": [], "mcps": []},
+    "councillor": {},
+    "document-writer": {
+      "skills": [
+        "maintaining-product-engineering-docs", "domain-modeling", "lark-doc",
+        "lark-markdown", "lark-sheets", "lark-base", "lark-slides", "lark-drive",
+        "lark-wiki", "lark-whiteboard", "lark-shared", "yogo-products"
+      ],
+      "mcps": []
+    },
+    "lark-operator": {
+      "skills": [
+        "lark-approval", "lark-apps", "lark-attendance", "lark-base", "lark-calendar",
+        "lark-contact", "lark-doc", "lark-drive", "lark-event", "lark-im", "lark-mail",
+        "lark-markdown", "lark-meeting", "lark-okr", "lark-openapi-explorer",
+        "lark-shared", "lark-sheets", "lark-slides", "lark-task", "lark-whiteboard",
+        "lark-wiki", "lark-workflow-meeting-summary", "lark-workflow-standup-report",
+        "designing-work-loops", "lark-worklog", "managing-lark-project-folder",
+        "yogo-products"
+      ],
+      "mcps": []
+    }
+  }
+}

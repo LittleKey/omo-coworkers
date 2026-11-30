@@ -1,18 +1,18 @@
-# 默认配置确认清单（v8.1.0 已确认 · 未发布）
+# 默认配置确认清单（历史 68 项基线 + 原生 JSON v5 现行权威说明）
 
-> **清单状态**：**已全部确认（未提交 / 未发布 / 未安装 / 未写入全局）**（68 项已按确认定稿：55 项仓库托管与冻结项已确认采用或覆写，13 项外部非托管项 `S01`–`S10`、`K01`–`K03` 确认保留外部；本确认仅授权在仓库内应用默认配置，不触发新提交、版本发布、插件安装或全局配置写入）
-> **已确认推荐版本**：`recommendationVersion = "8.1.0"`（对照历史旧基线：`recommended-models.json` `8.0.2`，仓库基线提交 `a815946`）
-> **包发布版本**：`8.0.3`（[`package.json`](../package.json)、[`openchamber/panel/model.js`](../openchamber/panel/model.js)，本轮不变）
-> **兼容声明基线**：`omo@3.0.8`、`opencode@2.4.2`、`openchamber@2.8.0`（[`openchamber/native-config/manifest.json`](../openchamber/native-config/manifest.json) `version = "7.0.0"`，本轮不变）
+> **现行唯一默认权威（`8.0.3` 原生 JSON 重构）**：当前版本已重构为原生 JSON 直编、独立私有草稿（`native-v1/`）与整份文件覆盖发布（工作台 API v5）。**唯一活跃默认配置数据源已变更为 [`openchamber/native-config/defaults/oh-my-opencode-slim.json`](../openchamber/native-config/defaults/oh-my-opencode-slim.json)**（整合了本清单确认的普通角色模型/等级、`S01`–`S10` 字面 `skills`/`mcps`、`K01`–`K03` `council.presets.default` 双席位映射、`R01`–`R10` 描述/路由叶子及便携 ACP 入口）。
+> **清单历史数据说明**：下文 `M01`–`M12`、`C01`–`C11`、`A01`–`A08`、`P01`–`P07`、`R01`–`R10`、`G01`–`G03`、`B01`–`B04`、`S01`–`S10`、`K01`–`K03` 保留原始 68 项逐项确认记录不作批量改写；**请结合第 7 节补充边界与第 9 节原生 JSON v5 权威更新理解当前生效方式**（例如 `S01`–`S10` 与 `K01`–`K03` 现已直接写入默认原生 JSON 并随整份发布覆盖管理，不再适用旧版“外部非托管不写入”路径；`recommended-models.json`、`recommended-role-grants.json`、`acpAgents.*.requestedVariant` 与按推荐版本升级迁移均已退为历史元数据）。
+> **包版本与状态**：`package.json` 与 `openchamber/panel/model.js` 仍为 `8.0.3` / API v5（**未提交、未安装、未发布、未写入全局**）；`R1`–`R6` 已闭环，独立 Oracle 终审复审 2/2 在普通正确性、安全/隐私/权限及持久化与恢复边界均给出 **PASS**（不构成发布授权）；仓库离线全套单测 261 项中 **260 通过、0 失败、1 项可选浏览器视觉检查跳过**（显式选用已安装 `3.0.8` 加载器与 `2.8.1` 解析夹具；跳过项需自备 `WORKBENCH_PLAYWRIGHT`，未声称通过）；真实宿主、CLI/模型/ACP 执行与运行态生效尚未验证。
+> **兼容声明基线**：`omo@3.0.8`、`opencode@2.4.2`、`openchamber@2.8.0`（[`openchamber/native-config/manifest.json`](../openchamber/native-config/manifest.json) `version = "7.0.0"`，7 份冻结提示词资产不变）。
 
 ## 确认结果总览
 
-全部 68 项（`M01`–`M12`、`C01`–`C11`、`A01`–`A08`、`P01`–`P07`、`R01`–`R10`、`G01`–`G03`、`B01`–`B04`、`S01`–`S10`、`K01`–`K03`）已完成逐项确认，定稿决议如下：
+以下为原始 68 项逐项确认决议（现行落盘位置与管理边界已按上方“现行唯一默认权威”收口至 `defaults/oh-my-opencode-slim.json` 与整份文件发布流程）：
 
 - **显式覆写（`M03`）**：`oracle` 确认为 `magpie/auto/gemini-4-neon`、`variant = "high"`（显式覆写，不采用当前全局配置中的 `magpie/auto/gpt-6-astra` / `xhigh`）。
-- **保留 ACP 私有意向等级（`M11`/`C03`、`M12`/`A03`）**：`claude` 与 `antigravity` 均确认保留 `requestedVariant` 并设为 `"high"`（`antigravity` 输入中的 `requestVariant` 拼写已规范化为既有字段 `requestedVariant`）；该字段仅作为工作台私有意向元数据，不写入 OMO 原生 ACP 配置。
-- **其余托管与冻结项按建议确认**：`M01`–`M02`、`M04`–`M10`（含全局未显式配置的 `M08 councillor` 显式确认保留旧推荐 `openai/gpt-6-astra` / `xhigh`）、`C01`–`C02`、`C04`–`C11`、`A01`–`A02`、`A04`–`A08`、`P01`–`P07`、`R01`–`R10`、`G01`–`G03`、`B01`–`B04` 均按建议确认执行。
-- **外部非托管项保留外部（`S01`–`S10`、`K01`–`K03`）**：13 项全部确认继续**保留外部**，本轮不纳入工作台写入契约。
+- **原生配置隔离 ACP 私有意向（`M11`/`C03`、`M12`/`A03`）**：`claude` 与 `antigravity` 在原生 OMO `acpAgents` schema 中不支持 `requestedVariant`，现行 `defaults/oh-my-opencode-slim.json` 不包含该字段；原 `recommended-models.json` 中的 `requestedVariant = "high"` 仅作为历史推荐元数据保留，非现行运行时功能。
+- **其余普通角色、ACP、提示词、叶子、守卫与技能项按建议确认**：`M01`–`M02`、`M04`–`M10`（含 `M08 councillor` 保留 `openai/gpt-6-astra` / `xhigh`）、`C01`–`C02`、`C04`–`C11`、`A01`–`A02`、`A04`–`A08`、`P01`–`P07`、`R01`–`R10`、`G01`–`G03`、`B01`–`B04` 均已整合进现行默认 JSON 或独立冻结资产。
+- **`S01`–`S10` 与 `K01`–`K03` 归属变更**：原确认值本身（`skills`、`mcps`、`council.presets.default`）保持不变，但已从早期 v4“外部非托管”迁移为**直接纳入 `defaults/oh-my-opencode-slim.json` 并随原生 JSON 整份覆盖发布**（见第 7 节与第 9 节）。
 
 ---
 
@@ -138,9 +138,9 @@
 
 ---
 
-## 7. 当前非托管外部配置记录：逐角色 Skills / MCPs 与 Council 席位（`S01`–`S10`、`K01`–`K03`）
+## 7. 逐角色 Skills / MCPs 与 Council 席位配置（`S01`–`S10`、`K01`–`K03`）
 
-> **边界声明**：[`openchamber/native-config/workbench-projection.mjs`](../openchamber/native-config/workbench-projection.mjs)（第 36–37 行）与 [`openchamber/native-config/workbench-sources.mjs`](../openchamber/native-config/workbench-sources.mjs)（第 8 行）当前仅管理有限叶子集合，**不管理**各角色的 `skills`、`mcps` 以及 `council` 预设与席位。本节如实记录当前全局配置中的外部现状并保持原位不动，不扩展写入契约，**不能代表插件默认已覆盖或对齐这些字段**。以下 13 项全部已确认为**保留外部**，本轮不纳入工作台管理。
+> **现行归属更新（原生 JSON v5）**：以下 13 项的具体配置值（`S01`–`S10` 字面 `skills`/`mcps` 与 `K01`–`K03` `council.presets.default` 双席位映射）在后续原生 JSON 重构中**已全部整合进入 [`openchamber/native-config/defaults/oh-my-opencode-slim.json`](../openchamber/native-config/defaults/oh-my-opencode-slim.json)**（其中 `S08 councillor` 仍未显式设置 `skills`/`mcps`）。现行 v5 工作台发布时按整份原生 JSON/JSONC 整体覆盖目标文件，**不再执行早期 v4 “保留外部非托管叶”逻辑**——若用户未保留在草稿中，全局对应字段将被删除。下表保留原始确认记录的数值与“早期 v4 边界”标签供历史溯源。
 
 ### 7.1 逐角色 `skills` 与 `mcps` 完整清单（`S01`–`S10`）
 
@@ -199,3 +199,14 @@
 - **`M06 observer` 视觉能力**：新草稿兜底默认 `enabled` 已确认由 `false` 改为 `true`，但未实测 `magpie/auto/gpt-6.1-terra` 是否支持视觉输入。
 - **`C04 / A04` 便携命令可用性**：`claude-agent-acp` / `agy` 已确认保留便携命令名，依赖执行环境 `PATH` 可解析，或需由本机保留绝对路径。
 - **远端模型可达性**：`M03 oracle` 为显式覆写模型、`M08 councillor` 为保留旧推荐模型，其余角色模型 ID 取自当前全局配置显式声明；全部模型均未执行远端模型目录连通性或推理调用验证。
+
+---
+
+## 9. 原生 JSON v5 现行唯一默认权威与边界更新（2026-11-29）
+
+本节补充 `8.0.3` 原生 JSON 重构（API v5）后的现行生效规则，不改写上文第 1–8 节的历史逐项记录：
+
+1. **唯一默认配置数据源**：[`openchamber/native-config/defaults/oh-my-opencode-slim.json`](../openchamber/native-config/defaults/oh-my-opencode-slim.json) 已替代 `recommended-models.json`、`recommended-role-grants.json`、`workbench-state.mjs#initialDraft()` 与 `fragments/leaves.json` 作为工作台唯一活跃默认来源。全新 `native-v1/` 私有草稿始终由此文件初始化，不自动读取全局配置或旧版 `workbench-state.json`，扩展升级亦不覆盖已有 `native-v1/` 草稿。
+2. **第 7 节 `S01`–`S10` 与 `K01`–`K03` 的管理边界变更**：该 13 项已确认值现已直接组装进上述默认 JSON 中。由于工作台 API v5 采用**整份固定字节覆盖**而非早期 v4 有限叶合并，发布时不再“绕过外部非托管字段”；全局文件中未保留在草稿文本内的键均会被删除。
+3. **外部提示词与原生不可表示字段**：`P01`–`P07`（7 份外部提示词文件）与 `skills/` 仍通过 `manifest.json` 独立管理，原生 JSON 无法内嵌覆盖或冲突的 `prompt`/`appendPrompt`（因 OMO 原生不支持单独通过此方式取代独立 append 资产且校验阻断冲突）。`C03` / `A03` 的 `requestedVariant` 因 OMO `3.0.8` 原生 `acpAgents` schema 不支持而不列入默认 JSON，原推荐文件记录仅作历史元数据保留。
+4. **严格输入校验与未验证限制**：预览与发布使用 [`openchamber/native-config/native-input-validation.mjs`](../openchamber/native-config/native-input-validation.mjs) 对未经转换的输入执行固定 `omo-3.0.8.json` schema 与语义校验，有意严于 OMO 宽容加载器的修复/迁移预处理（例如拒绝已移除的 `council` 成员键 `master` 及非法字段类型），不宣称未来版本兼容或运行态可用；当前 `R1`–`R6` 已闭环，独立 Oracle 终审复审 2/2 **PASS** 且离线全套单测 **260/261 通过（1 项可选 `WORKBENCH_PLAYWRIGHT` 浏览器视觉检查跳过，未声称通过）**，但 `C04` / `A04` 便携命令 `PATH` 可用性、真实宿主/模型/ACP 执行、手动重载生效与实机视觉仍均未验证。
