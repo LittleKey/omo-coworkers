@@ -38,7 +38,7 @@ test("root extension cold-loads offline without node_modules; optional installed
       assert.equal(folder, join(target, "openchamber/plugin"))
       const nested = JSON.parse(await fs.readFile(join(folder, "package.json"), "utf8"))
       assert.equal(nested.type, "module")
-      assert.equal(pkg.version, "8.0.3")
+      assert.equal(pkg.version, "9.0.0")
       assert.equal(nested.version, pkg.version)
       assert.equal(pkg.openchamber.engines.openchamber, ">=2.8.0")
       assert.equal(pkg.openchamber.contributes.panel.entry, "openchamber/panel/index.html")
@@ -63,14 +63,12 @@ test("root extension cold-loads offline without node_modules; optional installed
         const result = spawnSync(process.execPath, ["--input-type=module", "-e", `
           import assert from "node:assert/strict";
           import plugin from ${JSON.stringify(pathToFileURL(join(folder, nested.exports)).href)};
-          import { readFile } from "node:fs/promises";
           let calls = 0, handler, transforms = 0;
           const agents = {
             "document-writer": {mode:"subagent", model:"fixture", permissions:["deny"], skills:["fixture"]},
             orchestrator: {system:"Main rules."}, oracle: {system:"Read only."}
           };
           const originalAgents = structuredClone(agents);
-          const preserved = structuredClone(agents["document-writer"]);
           const config = Object.freeze({ agents: Object.freeze({personal: true}) });
           const ctx = Object.freeze({ config, options: Object.freeze({enabled:true, OMO_COWORKERS_ENABLE_WRITER_ROLE:"1"}),
             agent: Object.freeze({transform: cb => {
@@ -82,19 +80,8 @@ test("root extension cold-loads offline without node_modules; optional installed
             }}) });
           await plugin.setup(ctx);
           assert.equal(calls, ${enabled === "1" ? 1 : 0});
-          assert.equal(transforms, ${writerEnabled === "1" ? 1 : 0});
-          if (${writerEnabled === "1"}) {
-          assert.equal(agents["document-writer"].system, await readFile(${JSON.stringify(join(folder, "roles/document-writer.md"))}, "utf8"));
-          const routing = JSON.parse(await readFile(${JSON.stringify(join(folder, "roles/routing.json"))}, "utf8"));
-          assert.equal(agents["document-writer"].description, routing.description);
-          assert.ok(agents.orchestrator.system.includes(routing.orchestratorPrompt));
-          assert.ok(agents.orchestrator.system.includes((await readFile(${JSON.stringify(join(folder, "roles/audience.md"))}, "utf8")).trimEnd()));
-          assert.ok(agents.oracle.system.includes((await readFile(${JSON.stringify(join(folder, "roles/oracle-line.txt"))}, "utf8")).trimEnd()));
-          const {system, description, ...untouched} = agents["document-writer"];
-          assert.deepEqual(untouched, preserved);
-          } else {
-            assert.deepEqual(agents, originalAgents);
-          }
+          assert.equal(transforms, 0);
+          assert.deepEqual(agents, originalAgents);
           assert.deepEqual(config, {agents:{personal:true}});
           if (handler) {
             await handler({tool:"acp_run",input:{agent:"claude",prompt:"Read evidence."}});
@@ -103,21 +90,25 @@ test("root extension cold-loads offline without node_modules; optional installed
         `], { env, cwd: root, encoding: "utf8" })
         assert.equal(result.status, 0, `writer=${writerEnabled}, guard=${enabled}: ${result.stderr || result.error}`)
       }
-      // A damaged installed payload must not partially apply, or disable opt-in guard.
-      await fs.writeFile(join(folder, "roles/routing.json"), "{}\n")
+      // Frozen prompt-resource integrity is independent from runtime guard setup.
+      const resources = await import(pathToFileURL(join(target, "openchamber/native-config/prompt-resources.mjs")))
+      assert.equal(resources.loadPromptResources().prompts.length, 7)
+      const native = await import(pathToFileURL(join(target, "openchamber/native-config/native-workbench.mjs")))
+      const candidate = join(root, "candidate"), privateDir = join(root, "private")
+      await fs.mkdir(candidate, { mode: 0o700 }); await fs.mkdir(privateDir, { mode: 0o700 })
+      assert.equal(new native.NativeWorkbench({ root: candidate, directory: privateDir }).snapshot().apiVersion, 5)
+      await fs.writeFile(join(folder, "roles/document-writer.md"), "damaged prompt\n")
+      assert.throws(() => resources.loadPromptResources(), { code: "PAYLOAD_CHANGED" })
       const damaged = spawnSync(process.execPath, ["--input-type=module", "-e", `
         import assert from "node:assert/strict";
         import plugin from ${JSON.stringify(pathToFileURL(join(folder, nested.exports)).href)};
         let hooks = 0, transforms = 0;
-        const warnings = [];
-        console.warn = message => warnings.push(message);
         await plugin.setup({
           agent: {transform() {transforms++;}},
           tool: {hook: async () => {hooks++;}}
         });
         assert.equal(transforms, 0);
         assert.equal(hooks, 1);
-        assert.ok(warnings.some(x => x.includes("ROLE_PAYLOAD_INVALID")));
        `], { env: { ...process.env, HOME:fixtureHome, XDG_CONFIG_HOME:join(fixtureHome,".config"), TMPDIR:join(root,"tmp"), OMO_COWORKERS_ENABLE_WRITER_ROLE: "1", OMO_COWORKERS_ENABLE_CLAUDE_GUARD: "1" }, cwd: root, encoding: "utf8" })
       assert.equal(damaged.status, 0, damaged.stderr || String(damaged.error))
     } finally {

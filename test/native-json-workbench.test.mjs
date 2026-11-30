@@ -5,7 +5,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { NativeWorkbench } from '../openchamber/native-config/native-workbench.mjs';
-import { hash } from '../openchamber/native-config/generator.mjs';
+import { hash } from '../openchamber/native-config/native-primitives.mjs';
 import { createService } from '../openchamber/service/main.mjs';
 import { readBehaviorSettings } from '../openchamber/service/behavior-settings.mjs';
 
@@ -204,7 +204,7 @@ test('partial asset/config failure reports unknown and third-value query conflic
 
 test('personal/opposite immutable prompt assets block preview', () => {
   const { wb, root } = fixture();
-  const source = wb.native.data.prompts[0], target = path.join(root, source.path);
+  const source = wb.promptResources.prompts[0], target = path.join(root, source.path);
   fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 }); fs.writeFileSync(target, 'personal', { mode: 0o600 });
   rejects(() => preview(wb), 'PERSONAL_CONTENT_BLOCKED');
 });
@@ -254,8 +254,8 @@ test('v5 HTTP routes reject v4 save and hot/restore; authenticated text save/res
 
 test('R1 effective inherited prompts respect native child/root precedence and full versus append channels', () => {
   const { wb } = fixture();
-  const full = wb.native.data.prompts.find(source => source.path.endsWith('/document-writer.md')).text;
-  const append = wb.native.data.prompts.find(source => source.path.endsWith('/oracle_append.md')).text;
+  const full = wb.promptResources.prompts.find(source => source.path.endsWith('/document-writer.md')).text;
+  const append = wb.promptResources.prompts.find(source => source.path.endsWith('/oracle_append.md')).text;
   for (const nested of [false, true]) {
     const entries = { 'document-writer': { prompt: 'inherited custom base' } };
     const config = { preset: 'child.literal', presets: { 'parent.literal': nested ? { agents: entries } : entries,
@@ -297,7 +297,7 @@ test('R2 real child death after assets before creating exact empty-object native
     env: { HOME: directory, TMPDIR: directory, XDG_CACHE_HOME: directory }, encoding: 'utf8', timeout: 10000 });
   assert.equal(child.status, 92, child.stderr);
   const restarted = new NativeWorkbench({ root, directory });
-  assert.ok(restarted.native.data.prompts.every(source => fs.existsSync(path.join(root, source.path))));
+  assert.ok(restarted.promptResources.prompts.every(source => fs.existsSync(path.join(root, source.path))));
   assert.equal(restarted.status(request.operationId).operation.state, 'unknown');
   assert.equal(restarted.status(request.operationId).operation.state, 'unknown');
   assert.equal(restarted.snapshot().published, null);
@@ -352,7 +352,7 @@ test('R3 blocked missing-revision behavior source rejects before WAL and any nat
   assert.equal(wb.load(`operation-${request.operationId}.json`), null);
   assert.equal(fs.readFileSync(file, 'utf8'), '{}');
   assert.equal(fs.lstatSync(behavior).isSymbolicLink(), true);
-  assert.ok(wb.native.data.prompts.every(source => !fs.existsSync(path.join(root, source.path))));
+  assert.ok(wb.promptResources.prompts.every(source => !fs.existsSync(path.join(root, source.path))));
 });
 
 test('R3 pending matching native hash with invalid guard stays unknown until safely observable OFF', () => {

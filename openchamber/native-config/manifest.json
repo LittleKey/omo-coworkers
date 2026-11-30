@@ -1,13 +1,6 @@
 {
   "format": 1,
   "version": "7.0.0",
-  "capabilities": {
-    "document-role": {"required":["maintaining-product-engineering-docs"],"optional":["domain-modeling","humanizer"],"readiness":"unknown"},
-    "lark-role": {"required":[],"optional":[],"readiness":"unknown"},
-    "collaboration": {"required":[],"optional":[],"readiness":"unknown"},
-    "antigravity-acp-guidance": {"required":[],"optional":[],"readiness":"unknown"},
-    "claude-acp-guidance": {"required":[],"optional":[],"readiness":"unknown"}
-  },
   "compatibility": {
     "omo": "3.0.8",
     "opencode": "2.4.2",
@@ -49,6 +42,5 @@
       "source": "prompts/lark-operator.md",
       "sha256": "b6e2bee850cf8ff2a5d9ab6ebea03f6c1695aae34eda6beea6aac11f88b31abb"
     }
-  ],
-  "leaves": "fragments/leaves.json"
+  ]
 }

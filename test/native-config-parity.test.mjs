@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { generate } from '../openchamber/native-config/generator.mjs';
-test('installed OMO 3.0.8 native schema loader and prompt reader accept exact generated content', t => {
+import { loadPromptResources } from '../openchamber/native-config/prompt-resources.mjs';
+test('installed OMO 3.0.8 native schema loader and prompt reader accept sole native default and resources', t => {
   const installed = process.env.OMO_SLIM_PACKAGE_ROOT;
   if (!installed) return t.skip('OMO_SLIM_PACKAGE_ROOT must explicitly select installed 3.0.8');
   assert.equal(JSON.parse(fs.readFileSync(path.join(installed, 'package.json'))).version, '3.0.8');
@@ -12,10 +12,10 @@ test('installed OMO 3.0.8 native schema loader and prompt reader accept exact ge
   fs.mkdirSync(base, { recursive: true });
   const root = fs.mkdtempSync(path.join(base, 'parity-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  const generated = generate({ config: JSON.stringify({
-    agents: { 'document-writer': { model: 'test/writer' }, 'lark-operator': { model: 'test/operator' } },
-    acpAgents: { antigravity: { command: 'not-executed', permissionMode: 'ask' }, claude: { command: 'not-executed' } },
-  }) });
+  const generated = {
+    config: fs.readFileSync(new URL('../openchamber/native-config/defaults/oh-my-opencode-slim.json', import.meta.url), 'utf8'),
+    files: Object.fromEntries(loadPromptResources().prompts.map(prompt => [prompt.path, prompt.text])),
+  };
   fs.writeFileSync(path.join(root, 'oh-my-opencode-slim.jsonc'), generated.config);
   for (const [relative, text] of Object.entries(generated.files)) {
     fs.mkdirSync(path.dirname(path.join(root, relative)), { recursive: true });

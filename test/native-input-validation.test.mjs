@@ -5,7 +5,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { validateNativeText } from '../openchamber/native-config/native-input-validation.mjs';
-import { NativeError, parse } from '../openchamber/native-config/generator.mjs';
+import { NativeError, parse } from '../openchamber/native-config/native-primitives.mjs';
 
 const defaults = fs.readFileSync(new URL('../openchamber/native-config/defaults/oh-my-opencode-slim.json', import.meta.url), 'utf8');
 const valid = [JSON.parse(defaults), {}, { futureRoot: { opaque: ['preserve', 7] } },

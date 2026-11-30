@@ -1,8 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { NativeStore } from './transaction.mjs';
-import { NativeError, hash, parse } from './generator.mjs';
+import { NativeFilesystem } from './native-filesystem.mjs';
+import { NativeError, hash, parse } from './native-primitives.mjs';
+import { loadPromptResources } from './prompt-resources.mjs';
 import { validateNativeText } from './native-input-validation.mjs';
 import { readBehaviorSettings, updateBehaviorSettings } from '../service/behavior-settings.mjs';
 
@@ -74,12 +75,14 @@ function diff(before, after, keys = []) {
     before: before ?? null, after: after ?? null }];
 }
 
-// V5 is a separate writer and namespace. Legacy role drafts/journals are never read.
+// Private raw native drafts have one publication chain. Legacy drafts stay untouched.
 export class NativeWorkbench {
   constructor({ root, directory, now = Date.now }) {
     this.root = path.resolve(root); this.directory = path.join(directory, 'native-v1'); this.now = now;
-    this.native = new NativeStore(this.root);
-    this.disk = new NativeStore(this.directory);
+    this.native = new NativeFilesystem(this.root);
+    this.disk = new NativeFilesystem(this.directory);
+    this.promptResources = loadPromptResources();
+    this.promptPaths = this.promptResources.prompts.map(prompt => prompt.path);
     this.disk.safe('', { directory: true });
     fs.mkdirSync(this.directory, { recursive: true, mode: 0o700 });
     this.disk.safe('', { directory: true, missing: false });
@@ -164,7 +167,7 @@ export class NativeWorkbench {
   }
   assets(text) {
     const config = parse(text), assets = [], prompts = effectivePrompts(config);
-    for (const source of this.native.data.prompts) {
+    for (const source of this.promptResources.prompts) {
       const current = this.native.snapshot(source.path), name = path.basename(source.path, '.md');
       if (current && current.hash !== hash(source.text)) fail('PERSONAL_CONTENT_BLOCKED');
       const opposite = name.endsWith('_append') ? name.slice(0, -7) : `${name}_append`;
@@ -273,7 +276,7 @@ export class NativeWorkbench {
         this.put(`operation-${op.operationId}.json`, op);
         try {
           for (const asset of assets) if (asset.beforeHash === null) {
-            const source = this.native.data.prompts.find(item => item.path === asset.path);
+            const source = this.promptResources.prompts.find(item => item.path === asset.path);
             if (!source || hash(source.text) !== asset.hash) fail('PAYLOAD_CHANGED');
             this.native.atomic(asset.path, source.text, 0o600, null);
           }
@@ -296,9 +299,9 @@ export class NativeWorkbench {
       ![null, 'CONFLICT', 'RECOVERY_REQUIRED'].includes(op.code) || typeof op.guard !== 'boolean' ||
       !['oh-my-opencode-slim.json', 'oh-my-opencode-slim.jsonc'].includes(op.relative) || op.path !== path.join(this.root, op.relative) ||
       ![op.nativeHash, op.beforeHash, op.requestHash, op.targetId, op.rootId].every(value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value)) ||
-      !Array.isArray(op.assets) || op.assets.length !== this.native.data.prompts.length ||
+      !Array.isArray(op.assets) || op.assets.length !== this.promptResources.prompts.length ||
       new Set(op.assets.map(asset => asset.path)).size !== op.assets.length || op.assets.some(asset =>
-        !exact(asset, ['path', 'hash', 'beforeHash']) || !this.native.promptPaths.includes(asset.path) ||
+        !exact(asset, ['path', 'hash', 'beforeHash']) || !this.promptPaths.includes(asset.path) ||
         !/^[a-f0-9]{64}$/.test(asset.hash) || ![null, asset.hash].includes(asset.beforeHash))) fail('RECOVERY_REQUIRED');
     if (['pending', 'unknown'].includes(op.state)) {
       const target = this.target(), behavior = readBehaviorSettings({ root: this.root });

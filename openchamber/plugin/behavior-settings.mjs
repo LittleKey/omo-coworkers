@@ -53,8 +53,7 @@ export function readBehaviorSettings(options = {}) {
     } else {
       const env = options.env || process.env
       result.claudeGuardEnabled = env.OMO_COWORKERS_ENABLE_CLAUDE_GUARD === "1"
-      result.writerTransformEnabled = env.OMO_COWORKERS_ENABLE_WRITER_ROLE === "1"
-      if (result.claudeGuardEnabled || result.writerTransformEnabled) {
+      if (result.claudeGuardEnabled) {
         result.source = "legacy-environment"
         result.diagnostics.push("LEGACY_ENVIRONMENT_OPT_IN")
       }

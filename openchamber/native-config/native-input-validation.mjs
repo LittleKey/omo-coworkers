@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
-import { NativeError, parse } from './generator.mjs';
+import { NativeError, parse } from './native-primitives.mjs';
 
 // Pinned input validation only. Never import an installed plugin or materialize
 // its defaults, transforms, environment interpolation or permission decisions.

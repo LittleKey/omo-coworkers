@@ -16,17 +16,33 @@ function fixture(t) {
   return { home, root, options, file: path.join(root, ".omo-coworkers/behavior.json") }
 }
 
-test("default off, exact legacy compatibility, explicit settings override both flags", t => {
+test("default off, guard legacy compatibility, removed writer flag and explicit settings authority", t => {
   const { options } = fixture(t)
   assert.equal(readBehaviorSettings(options).claudeGuardEnabled, false)
   const legacy = { ...options, env: { OMO_COWORKERS_ENABLE_CLAUDE_GUARD: "1", OMO_COWORKERS_ENABLE_WRITER_ROLE: "1" } }
-  assert.equal(readBehaviorSettings(legacy).writerTransformEnabled, true)
+  assert.equal(readBehaviorSettings(legacy).writerTransformEnabled, false)
   assert.throws(() => updateBehaviorSettings({ ...options, revision: "missing", claudeGuardEnabled: true }), { code: "CONFIRMATION_REQUIRED" })
   const saved = updateBehaviorSettings({ ...legacy, revision: "missing", claudeGuardEnabled: false })
   assert.equal(saved.claudeGuardEnabled, false)
   assert.equal(saved.writerTransformEnabled, false)
   assert.equal(saved.runtimeConfirmed, false)
   assert.equal(saved.source, "settings")
+})
+
+test("persisted writerTransformEnabled false preserves runtime guard independently of removed writer environment", t => {
+  const { home } = fixture(t)
+  const root = path.join(home, '.config/opencode')
+  const saved = updateBehaviorSettings({ home, root, env: {}, revision: 'missing', claudeGuardEnabled: true, confirmEnable: true })
+  assert.equal(saved.writerTransformEnabled, false)
+  assert.equal(readBehaviorSettings({ home, root, env: {} }).claudeGuardEnabled, true)
+  const plugin = new URL('../openchamber/plugin/index.mjs', import.meta.url).href
+  const child = spawnSync(process.execPath, ['--input-type=module', '-e', `
+    import assert from 'node:assert/strict'; import plugin from ${JSON.stringify(plugin)};
+    let hooks=0, transforms=0;
+    await plugin.setup({agent:{transform(){transforms++}},tool:{hook:async()=>{hooks++}}});
+    assert.equal(hooks,1); assert.equal(transforms,0);
+  `], { env: { HOME: home, XDG_CONFIG_HOME: path.join(home, '.config'), OMO_COWORKERS_ENABLE_CLAUDE_GUARD: '0', OMO_COWORKERS_ENABLE_WRITER_ROLE: '1' }, encoding: 'utf8' })
+  assert.equal(child.status, 0, child.stderr)
 })
 
 test("CAS, lock contention, duplicate diagnostics and safe projection", t => {
@@ -81,6 +97,23 @@ test("default root resolution and relocated no-dependency settings module", t =>
   const script = `import {readBehaviorSettings} from ${JSON.stringify(new URL("file://" + relocated).href)}; if(!readBehaviorSettings(${JSON.stringify(options)}).claudeGuardEnabled) process.exit(2)`
   const child = spawnSync(process.execPath, ["--input-type=module", "-e", script], { env: { HOME: home }, encoding: "utf8" })
   assert.equal(child.status, 0, child.stderr)
+})
+
+test("real process death while holding behavior lock recovers independently of native publication", t => {
+  const { options, root } = fixture(t)
+  const module = new URL('../openchamber/service/behavior-settings.mjs', import.meta.url).href
+  const child = spawnSync(process.execPath, ['--input-type=module', '-e', `
+    import fs from 'node:fs'; import {updateBehaviorSettings} from ${JSON.stringify(module)};
+    const write=fs.writeFileSync;
+    fs.writeFileSync=(...args)=>{write(...args);process.exit(73)};
+    updateBehaviorSettings(${JSON.stringify({ ...options, revision: 'missing', claudeGuardEnabled: false })});
+  `], { env: process.env, encoding: 'utf8' })
+  assert.equal(child.status, 73, child.stderr)
+  assert.equal(fs.existsSync(path.join(root, '.omo-coworkers/behavior.lock')), true)
+  const saved = updateBehaviorSettings({ ...options, revision: 'missing', claudeGuardEnabled: false })
+  assert.equal(saved.source, 'settings')
+  assert.equal(fs.existsSync(path.join(root, '.omo-coworkers/behavior.lock')), false)
+  assert.equal(fs.existsSync(path.join(root, '.omo-coworkers/lock')), false)
 })
 
 test("relocated complete native plugin loads default-off without registering transforms", async t => {

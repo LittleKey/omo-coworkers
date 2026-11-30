@@ -2,7 +2,7 @@ import http from 'node:http';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { pathToFileURL } from 'node:url';
-import { NativeError } from '../native-config/generator.mjs';
+import { NativeError } from '../native-config/native-primitives.mjs';
 import { NativeWorkbench } from '../native-config/native-workbench.mjs';
 import { readBehaviorSettings, behaviorContributions } from './behavior-settings.mjs';
 import { createModelCatalog } from './model-catalog.mjs';
@@ -86,7 +86,7 @@ export function createService({ token, root, dataDir = process.env.OPENCHAMBER_S
       }
       send(res, ['INVALID_REQUEST', 'INVALID_VALUE', 'INVALID_NATIVE_CONFIG'].includes(code) ? 400 : code === 'NOT_FOUND' ? 404 : ['TOO_LARGE', 'NATIVE_TEXT_TOO_LARGE'].includes(code) ? 413 : code === 'IO_FAILURE' ? 500 : 409, {
         ok: false, error: { code, ...(disposition ? { disposition } : {}),
-          resource: code === 'PERSONAL_CONTENT_BLOCKED' && workbench.native?.promptPaths.includes(err.resource) ? err.resource : null,
+          resource: code === 'PERSONAL_CONTENT_BLOCKED' && workbench.promptPaths?.includes(err.resource) ? err.resource : null,
           field: code === 'PERSONAL_CONTENT_BLOCKED' && typeof err.field === 'string' &&
             /^(agents|acpAgents)\.[a-z-]+\.(prompt|appendPrompt|description|orchestratorPrompt)$/.test(err.field) ? err.field : null,
           reason: 'Workbench request could not be completed safely.',
