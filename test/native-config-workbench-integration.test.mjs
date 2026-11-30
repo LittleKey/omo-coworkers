@@ -5,6 +5,7 @@ import path from 'node:path';
 import { createModelCatalog } from '../openchamber/service/model-catalog.mjs';
 import { createService } from '../openchamber/service/main.mjs';
 import { modelId } from '../openchamber/panel/model.js';
+import { parse, hash } from '../openchamber/native-config/native-primitives.mjs';
 
 const fixtures = path.resolve('.opencode/work/workbench-fixtures');
 fs.mkdirSync(fixtures, { recursive: true, mode: 0o700 });
@@ -39,7 +40,7 @@ test('mocked fixed CLI → real service/models → panel opaque modelId', async 
   }
 });
 
-test('actual authenticated v5 HTTP native text autosave → whole-file preview → confirmation → readback', async () => {
+test('actual authenticated v5 HTTP source autosave → incremental preset preview → confirmation → readback', async () => {
   const root = directory(), dataDir = directory(), token = 'integration-token-16';
   const file = path.join(root, 'oh-my-opencode-slim.jsonc');
   const before = '{"preset":"team.v1","presets":{"team.v1":{"oracle":{"model":"user/model"}}},"unmanaged":{"secret":"preserve"}}';
@@ -68,7 +69,9 @@ test('actual authenticated v5 HTTP native text autosave → whole-file preview �
     assert.equal(fs.readFileSync(file, 'utf8'), before);
     assert.equal(fs.existsSync(path.join(root, 'oh-my-opencode-slim/oracle_append.md')), false);
     const preview = (await call('POST', '/workbench/preview', { revision: 1, mode: 'publish' })).value;
-    assert.ok(preview.changes.some(c => c.keys[0] === 'presets' && c.kind === 'deleted'));
+    assert.ok(preview.changes.some(c => c.keys[0] === 'presets' && c.keys[1] === 'omo-coworkers' && c.kind === 'added'));
+    assert.ok(!preview.changes.some(c => c.keys[0] === 'presets' && c.keys[1] === 'team.v1'));
+    assert.ok(preview.requiredConfirmations.includes('managedPresetWrite'));
     assert.ok(preview.assets.some(c => c.path.endsWith('oracle_append.md')));
     assert.equal(fs.readFileSync(file, 'utf8'), before);
     const request = { operationId: 'integration_operation', previewId: preview.previewId,
@@ -83,11 +86,12 @@ test('actual authenticated v5 HTTP native text autosave → whole-file preview �
     assert.equal(applied.value.operation.state, 'applied');
     assert.equal((await call('GET', '/workbench/operations/integration_operation')).value.operation.state, 'applied');
     assert.equal((await call('POST', '/workbench/operations', request)).value.operation.state, 'applied');
-    const native = JSON.parse(fs.readFileSync(file));
-    assert.equal(native.agents.oracle.model, 'magpie/agy-cli/model/with/slashes');
-    assert.equal(native.unmanaged, undefined);
-    assert.equal(fs.readFileSync(file,'utf8'),text);
-    assert.ok(native.agents['document-writer'].description);
+    const native = parse(fs.readFileSync(file, 'utf8'));
+    assert.equal(native.presets['omo-coworkers'].agents.oracle.model, 'magpie/agy-cli/model/with/slashes');
+    assert.equal(native.unmanaged.secret, 'preserve');
+    assert.equal(native.presets['team.v1'].oracle.model, 'user/model');
+    assert.equal(hash(fs.readFileSync(file,'utf8')), preview.candidateHash);
+    assert.ok(native.presets['omo-coworkers'].agents['document-writer'].description);
     assert.ok(fs.readFileSync(path.join(root, 'oh-my-opencode-slim/oracle_append.md'), 'utf8').length);
     const final = (await call('GET', '/workbench')).value;
     assert.equal(final.revision, 1);

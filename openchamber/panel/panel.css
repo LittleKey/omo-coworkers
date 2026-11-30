@@ -1,4 +1,5 @@
 #native-text{display:block;margin-top:8px;min-height:360px;resize:vertical;font-family:var(--oc-mono,monospace);line-height:1.5;tab-size:2}#native-text[aria-invalid=true]{border-color:var(--oc-error,var(--fg))}.settings section>button{margin:8px 6px 0 0}.detail>button{margin:8px 6px 0 0}.detail pre{max-height:50dvh;overflow:auto}
+.field-row{padding:12px 0;min-width:0}.field-row>label{display:block;font-weight:600;overflow-wrap:anywhere;margin-bottom:6px}.field-row>input:not([type=checkbox]),.field-row>textarea{width:100%;min-width:0}.field-row>textarea{min-height:100px;resize:vertical}.field-row>button{margin:6px 6px 0 0}.field-row>small{display:block}.field-nested{padding-left:12px;border-left:1px solid var(--border)}.field-row [aria-invalid=true]{border-color:var(--oc-error,var(--fg))}
 /* SDK muted is foreground; mutedSurface/subtle are surfaces. Keep host pairs together.
    light-dark() follows the SDK's inline color-scheme, not an overriding OS media rule. */
 :root{

@@ -15,8 +15,8 @@
       ]
     },
     "oracle": {
-      "model": "magpie/auto/gemini-4-neon",
-      "variant": "high",
+      "model": "magpie/auto/gpt-6-astra",
+      "variant": "xhigh",
       "skills": [
         "find-code-simplifications"
       ],
@@ -125,9 +125,11 @@
       "permissionMode": "ask",
       "timeoutMs": 3600000,
       "env": {
+        "ANTHROPIC_MODEL": "claude-opus-5-5",
         "CLAUDE_CODE_DISABLE_CLAUDE_MDS": "1",
         "CLAUDE_CODE_DISABLE_BUNDLED_SKILLS": "1",
-        "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "0"
+        "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "0",
+        "CLAUDE_CODE_EFFORT_LEVEL": "xhigh"
       },
       "prompt": "You are the transport wrapper for the external claude advisor. Call acp_run exactly once with agent \"claude\" and prompt equal to the complete user task, preserving its text exactly. Supply exactly those two arguments. The external advisor reads referenced project files itself. Return its answer faithfully. Surface tool failures clearly. Keep your outgoing prompt in ASCII English.",
       "description": "Principal advisor for software architecture, reframing, and consequential design reviews.",
@@ -154,9 +156,9 @@
           "model": "magpie/auto/gpt-6-astra",
           "variant": "xhigh"
         },
-        "gpt-6.1-sol": {
-          "model": "magpie/auto/gpt-6.1-sol",
-          "variant": "xhigh"
+        "gemini-4-neon": {
+          "model": "magpie/auto/gemini-4-neon",
+          "variant": "high"
         }
       }
     }

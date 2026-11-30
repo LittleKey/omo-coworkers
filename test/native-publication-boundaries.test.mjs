@@ -12,7 +12,7 @@ test('HTTP live native lock returns no-WAL proof; fresh publication succeeds and
   const root = dir(), directory = dir();
   t.after(() => { fs.rmSync(root, { recursive: true, force: true }); fs.rmSync(directory, { recursive: true, force: true }); });
   const wb = new NativeWorkbench({ root, directory });
-  wb.save({ expectedRevision: 0, mutationId: 'mutation_1', text: '{}', settings: { allowGlobalWrites: true, claudeGuardEnabled: false } });
+  wb.save({ expectedRevision: 0, mutationId: 'mutation_1', text: '{"agents":{"oracle":{"model":"fixture/model"}}}', settings: { allowGlobalWrites: true, claudeGuardEnabled: false } });
   const p = wb.preview({ revision: 1, mode: 'publish' });
   const body = { operationId: 'operation_1', previewId: p.previewId, revision: 1, diffDigest: p.diffDigest,
     targetId: p.writeTarget.targetId, confirmations: p.requiredConfirmations };

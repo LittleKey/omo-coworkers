@@ -39,7 +39,7 @@ export function createService({ token, root, dataDir = process.env.OPENCHAMBER_S
       }
       if (req.method === 'GET' && /^\/workbench\/operations\/[A-Za-z0-9_-]{8,128}$/.test(req.url)) route = 'GET /workbench/operations/:id';
       if (req.method === 'POST' && /^\/workbench\/operations\/[A-Za-z0-9_-]{8,128}\/restore$/.test(req.url)) route = 'POST /workbench/operations/:id/restore';
-      if (retired.has(route) || route === 'POST /workbench/operations/:id/restore') { req.resume(); return send(res, 410, { ok: false, error: { code: 'API_RETIRED', resource: null, field: null, reason: 'This editing API was retired.', nextAction: 'Use workbench API v5. Export the draft before whole-file publication.' } }); }
+       if (retired.has(route) || route === 'POST /workbench/operations/:id/restore') { req.resume(); return send(res, 410, { ok: false, error: { code: 'API_RETIRED', resource: null, field: null, reason: 'This editing API was retired.', nextAction: 'Use workbench API v5 and review the managed preset preview.' } }); }
       if (!routes.has(route) && !['GET /workbench/operations/:id', 'POST /workbench/operations/:id/restore'].includes(route)) { req.resume(); return send(res, 404, { ok: false, error: { code: 'NOT_FOUND', resource: null, field: null, reason: 'Unknown manager action.', nextAction: 'Refresh the extension.' } }); }
       const chunks = []; let size = 0;
       for await (const chunk of req) { size += chunk.length; if (size > 63000) throw new NativeError('TOO_LARGE'); chunks.push(chunk); }
@@ -72,13 +72,13 @@ export function createService({ token, root, dataDir = process.env.OPENCHAMBER_S
       const known = new Set(['MIGRATION_REQUIRED', 'LEGACY_RECOVERY_REQUIRED', 'INVALID_REQUEST', 'TOO_LARGE', 'CONFIRMATION_REQUIRED', 'PROTECTED_FIELD', 'INVALID_VALUE', 'REVEAL_REQUIRED', 'INVALID_RESOURCE', 'STALE_REVISION', 'STALE_PREVIEW', 'CONFLICT', 'CAPACITY', 'LOCKED', 'BUSY', 'UNSAFE_PATH', 'RECOVERY_REQUIRED', 'NO_CHANGES', 'INVALID_JSONC', 'AMBIGUOUS_KEYS', 'UNKNOWN_TEMPLATE', 'INVALID_CONFIG', 'INVALID_PARAMETERS', 'PAYLOAD_CHANGED']);
       for (const code of ['READ_ONLY', 'INLINE_CONFIRMATION_REQUIRED', 'MISSING_TRANSPORT']) known.add(code);
       for (const code of ['MUTATION_MISMATCH', 'OPERATION_MISMATCH', 'TARGET_UNVERIFIED', 'HOT_UNVERIFIED', 'NOT_FOUND', 'DRIFT', 'SHADOWED', 'COMPLEX_MODEL_SOURCE', 'PERSONAL_CONTENT_BLOCKED']) known.add(code);
-      for (const code of ['INVALID_NATIVE_CONFIG', 'NATIVE_TEXT_TOO_LARGE', 'UNSUPPORTED_NATIVE_SCHEMA']) known.add(code);
+       for (const code of ['INVALID_NATIVE_CONFIG', 'NATIVE_TEXT_TOO_LARGE', 'UNSUPPORTED_NATIVE_SCHEMA', 'SOURCE_PRESET_UNSUPPORTED', 'ROOT_AGENT_OVERRIDES', 'INVALID_NATIVE_TARGET', 'EMPTY_AGENT_PRESET', 'UNSUPPORTED_PRESET_IMPORT']) known.add(code);
       const code = known.has(err.code) ? err.code : 'IO_FAILURE';
       let disposition;
       if (operationBody && /^[A-Za-z0-9_-]{8,128}$/.test(operationBody.operationId) &&
         ['READ_ONLY', 'STALE_PREVIEW', 'CONFLICT', 'CONFIRMATION_REQUIRED', 'CAPACITY', 'RECOVERY_REQUIRED', 'INVALID_CONFIG', 'PERSONAL_CONTENT_BLOCKED', 'HOT_UNVERIFIED',
            'LOCKED', 'UNSAFE_PATH', 'LEGACY_RECOVERY_REQUIRED', 'COMPLEX_MODEL_SOURCE', 'INVALID_JSONC', 'AMBIGUOUS_KEYS', 'PAYLOAD_CHANGED',
-           'INVALID_NATIVE_CONFIG', 'NATIVE_TEXT_TOO_LARGE', 'UNSUPPORTED_NATIVE_SCHEMA'].includes(code)) {
+            'INVALID_NATIVE_CONFIG', 'NATIVE_TEXT_TOO_LARGE', 'UNSUPPORTED_NATIVE_SCHEMA', 'SOURCE_PRESET_UNSUPPORTED', 'ROOT_AGENT_OVERRIDES', 'INVALID_NATIVE_TARGET', 'EMPTY_AGENT_PRESET', 'UNSUPPORTED_PRESET_IMPORT'].includes(code)) {
         try {
           if (workbench.load(`operation-${operationBody.operationId}.json`) === null)
             disposition = { operationStarted: false };

@@ -7,10 +7,10 @@
   <div id="banner" class="banner" role="status" hidden></div>
   <div id="roles-view" class="layout"><aside class="sidebar"><input id="role-search" type="search" aria-label="搜索角色" placeholder="搜索角色"><nav id="list" aria-label="角色列表"></nav></aside><main class="detail" id="detail"><p class="muted">正在连接工作台…</p></main></div>
   <main id="settings-view" class="settings" hidden></main>
-  <footer><span id="status" role="status">正在连接…</span><button id="retry" hidden>重试保存</button><button id="publish" class="primary" disabled>预览整份发布</button></footer>
+  <footer><span id="status" role="status">正在连接…</span><button id="retry" hidden>重试保存</button><button id="publish" class="primary" disabled>预览发布</button></footer>
 </div>
 <dialog id="picker" aria-labelledby="picker-title"><div class="heading"><h1 id="picker-title">选择模型</h1><button id="picker-close">关闭</button></div><div class="row"><input id="search" type="search" aria-label="搜索模型" placeholder="搜索完整模型 ID"><button id="refresh" aria-label="重新连接模型目录">↻</button></div><small id="cache-status"></small><div id="options"></div></dialog>
-<dialog id="review" aria-labelledby="review-title"><h1 id="review-title">整份文件发布预览</h1><div id="diffs"></div><div id="risk"></div><small>整体覆盖 OMO 文件，缺失键将删除；没有自动备份或撤销。独立资源另行写入，不保证原子整体。写入后仍需手动重载。</small><div class="dialog-actions"><button id="cancel">取消</button><button id="confirm" class="primary">确认整份发布</button></div></dialog>
+<dialog id="review" aria-labelledby="review-title"><h1 id="review-title">受管 preset 发布预览</h1><div id="diffs"></div><div id="risk"></div><small>增量更新受管 preset 与所列字段，保留其他全局配置。独立资源另行写入，不保证原子整体。写入后仍需手动重载。</small><div class="dialog-actions"><button id="cancel">取消</button><button id="confirm" class="primary">确认发布</button></div></dialog>
 <dialog id="data-dialog" aria-labelledby="data-title"><h1 id="data-title"></h1><pre id="data-text"></pre><div class="dialog-actions"><button id="data-close">取消</button><button id="data-confirm" class="primary" hidden>确认</button></div></dialog>
 <dialog id="import-dialog" aria-labelledby="import-title"><h1 id="import-title">导入原生文件文本</h1><label for="import-text">粘贴 OMO JSON / JSONC 原文（最多 50 KB）</label><textarea id="import-text" rows="10"></textarea><small>只替换私有草稿，不发布；独立设置保留。旧版工作台自定义备份不转换。</small><p id="import-error" role="alert"></p><div class="dialog-actions"><button id="import-close">取消</button><button id="import-confirm" class="primary">检查并导入</button></div></dialog>
 <script type="module" src="./app.js"></script>

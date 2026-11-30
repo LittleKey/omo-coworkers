@@ -5,7 +5,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { NativeWorkbench } from '../openchamber/native-config/native-workbench.mjs';
-import { hash } from '../openchamber/native-config/native-primitives.mjs';
+import { hash, parse } from '../openchamber/native-config/native-primitives.mjs';
 import { createService } from '../openchamber/service/main.mjs';
 import { readBehaviorSettings } from '../openchamber/service/behavior-settings.mjs';
 
@@ -13,6 +13,7 @@ const base = path.resolve('.opencode/work/native-json-backend/fixtures');
 fs.mkdirSync(base, { recursive: true, mode: 0o700 });
 const dir = () => fs.mkdtempSync(path.join(base, 'native-'));
 const defaults = fs.readFileSync(new URL('../openchamber/native-config/defaults/oh-my-opencode-slim.json', import.meta.url), 'utf8');
+const minimal = '{"agents":{"oracle":{"model":"fixture/model"}}}';
 const settings = { allowGlobalWrites: true, claudeGuardEnabled: false };
 const rejects = (fn, code) => assert.throws(fn, error => error.code === code);
 function fixture(text = '{}') {
@@ -57,7 +58,8 @@ test('save retains native text and unknown fields across restart; revisions and 
 test('explicit import/default reset affect private text only and replay does not reread source', () => {
   const { wb, file } = fixture('{"future_native_key":"external"}');
   const body = { expectedRevision: 0, mutationId: 'mutation_import', confirm: true };
-  wb.importNative(body); assert.equal(wb.snapshot().draft.text, fs.readFileSync(file, 'utf8'));
+   wb.importNative(body); assert.equal(parse(wb.snapshot().draft.text).future_native_key, 'external');
+   assert.deepEqual(Object.keys(parse(wb.snapshot().draft.text).agents), []);
   fs.writeFileSync(file, '{}');
   assert.equal(wb.importNative(body).replayed, true);
   wb.resetDefaults({ expectedRevision: 1, mutationId: 'mutation_reset', confirm: true });
@@ -83,7 +85,7 @@ test('incomplete text and latest OFF autosave across restart; fix text then publ
   assert.throws(() => preview(restarted), error => ['INVALID_JSONC', 'INVALID_NATIVE_CONFIG'].includes(error.code));
   assert.deepEqual(fs.readdirSync(root), filesBefore);
   assert.equal(fs.readFileSync(file, 'utf8'), '{}');
-  save(restarted, '{}'); const { request } = preview(restarted);
+  save(restarted, minimal); const { request } = preview(restarted);
   assert.equal(restarted.operation(request).operation.state, 'applied');
 });
 
@@ -103,7 +105,7 @@ test('real process exit recovers private pair and pending native publication wit
   const moduleURL = new URL('../openchamber/native-config/native-workbench.mjs', import.meta.url).href;
   for (const phase of ['private', 'native']) {
     const { wb, root, directory, file } = fixture();
-    const text = '{"future_native_key":"crash candidate"}';
+    const text = '{"agents":{"oracle":{"model":"fixture/model"}},"future_native_key":"crash candidate"}';
     if (phase === 'native') save(wb, text);
     const request = phase === 'native' ? preview(wb).request : null;
     const script = `import {NativeWorkbench} from ${JSON.stringify(moduleURL)};
@@ -118,42 +120,47 @@ test('real process exit recovers private pair and pending native publication wit
     assert.equal(restarted.snapshot().draft.text, text);
     if (phase === 'native') {
       assert.equal(restarted.status(request.operationId).operation.state, 'applied');
-      assert.equal(fs.readFileSync(file, 'utf8'), text);
+      assert.equal(parse(fs.readFileSync(file, 'utf8')).future_native_key, 'crash candidate');
+      assert.equal(parse(fs.readFileSync(file, 'utf8')).preset, 'omo-coworkers');
     } else assert.equal(fs.readFileSync(file, 'utf8'), '{}');
   }
 });
 
-test('preview shows whole unknown-field removals but writes nothing; publish writes exact pinned bytes', () => {
+test('preview preserves unrelated global fields; publication uses pinned incremental source despite later save', () => {
   const { wb, file } = fixture('{"old_unknown":{"secret":"remove"}}');
-  const text = '// native exact bytes\n{"future_native_key":["*","!x","*"]}\n';
+  const text = '// native source bytes\n{"agents":{"oracle":{"model":"fixture/model"}},"future_native_key":["*","!x","*"]}\n';
   save(wb, text);
   const { p, request } = preview(wb);
-  assert.ok(p.changes.some(c => c.kind === 'deleted' && c.keys[0] === 'old_unknown'));
-  assert.ok(p.requiredConfirmations.includes('wholeFileOverwrite'));
+  assert.ok(!p.changes.some(c => c.keys[0] === 'old_unknown'));
+  assert.ok(p.requiredConfirmations.includes('managedPresetWrite'));
+  assert.ok(!p.requiredConfirmations.includes('wholeFileOverwrite'));
   assert.equal(fs.readFileSync(file, 'utf8'), '{"old_unknown":{"secret":"remove"}}');
-  rejects(() => wb.operation({ ...request, confirmations: request.confirmations.filter(c => c !== 'wholeFileOverwrite') }), 'CONFIRMATION_REQUIRED');
+  rejects(() => wb.operation({ ...request, confirmations: request.confirmations.filter(c => c !== 'managedPresetWrite') }), 'CONFIRMATION_REQUIRED');
   // Late autosave cannot change the already reviewed publication bytes.
-  save(wb, '{"future_native_key":"late"}');
+  save(wb, '{"agents":{"oracle":{"model":"fixture/late"}},"future_native_key":"late"}');
   assert.equal(wb.operation(request).operation.state, 'applied');
-  assert.equal(fs.readFileSync(file, 'utf8'), text);
-  assert.equal(wb.snapshot().draft.text, '{"future_native_key":"late"}');
-  assert.equal(preview(wb).p.requiredConfirmations.includes('wholeFileOverwrite'), true);
+  const published = fs.readFileSync(file, 'utf8');
+  assert.equal(hash(published), p.candidateHash);
+  assert.equal(parse(published).old_unknown.secret, 'remove');
+  assert.deepEqual([...parse(published).future_native_key], ['*', '!x', '*']);
+  assert.equal(wb.snapshot().draft.text, '{"agents":{"oracle":{"model":"fixture/late"}},"future_native_key":"late"}');
+  assert.equal(preview(wb).p.requiredConfirmations.includes('managedPresetWrite'), true);
 });
 
 test('JSONC takes precedence over JSON and ignored JSON is never overwritten', () => {
   const { wb, root, file } = fixture('{}');
   const json = path.join(root, 'oh-my-opencode-slim.json'); fs.writeFileSync(json, '{"ignored":true}', { mode: 0o600 });
-  save(wb, '{"future_native_key":"published"}'); const { p, request } = preview(wb);
+  save(wb, '{"agents":{"oracle":{"model":"fixture/model"}},"future_native_key":"published"}'); const { p, request } = preview(wb);
   assert.equal(p.writeTarget.path, file); wb.operation(request);
   assert.equal(fs.readFileSync(json, 'utf8'), '{"ignored":true}');
 });
 
-test('full removal diff is response-only; no automatic global-before secret copy persists', () => {
+test('incremental diff omits unrelated secrets and no compiled candidate/global-before copy persists', () => {
   const sentinel = 'old-global-secret-never-backup-8931';
   const { wb, directory } = fixture(JSON.stringify({ env: { SECRET: sentinel } }));
-  save(wb, '{}');
+  save(wb, minimal);
   const { p, request } = preview(wb);
-  assert.ok(JSON.stringify(p.changes).includes(sentinel));
+  assert.equal(JSON.stringify(p).includes(sentinel), false);
   const verify = folder => {
     for (const entry of fs.readdirSync(folder, { withFileTypes: true })) {
       const file = path.join(folder, entry.name);
@@ -168,8 +175,8 @@ test('full removal diff is response-only; no automatic global-before secret copy
 
 test('latest OFF, target drift and legacy preview cannot create WAL or native writes', () => {
   for (const mode of ['off', 'drift', 'legacy']) {
-    const { wb, file } = fixture(); save(wb, '{}'); const { request } = preview(wb);
-    if (mode === 'off') save(wb, '{}', { settings: { ...settings, allowGlobalWrites: false } });
+    const { wb, file } = fixture(); save(wb, minimal); const { request } = preview(wb);
+    if (mode === 'off') save(wb, minimal, { settings: { ...settings, allowGlobalWrites: false } });
     if (mode === 'drift') fs.writeFileSync(file, '{"third":true}');
     if (mode === 'legacy') { const p = wb.read('preview.json'); p.format = 4; wb.put('preview.json', p); }
     rejects(() => wb.operation(request), mode === 'off' ? 'READ_ONLY' : mode === 'drift' ? 'CONFLICT' : 'STALE_PREVIEW');
@@ -179,7 +186,7 @@ test('latest OFF, target drift and legacy preview cannot create WAL or native wr
 
 test('write response loss is unknown then restart query proves applied without before-text backup', () => {
   const { wb, root, directory, file } = fixture('{"before_secret":"never backup"}');
-  save(wb, '{"future_native_key":"after"}'); const { request } = preview(wb);
+  save(wb, '{"agents":{"oracle":{"model":"fixture/model"}},"future_native_key":"after"}'); const { request } = preview(wb);
   const atomic = wb.native.atomic.bind(wb.native);
   wb.native.atomic = (...args) => { const result = atomic(...args); if (args[0].endsWith('.jsonc')) throw new Error('lost reply'); return result; };
   assert.equal(wb.operation(request).operation.state, 'unknown');
@@ -192,7 +199,7 @@ test('write response loss is unknown then restart query proves applied without b
 });
 
 test('partial asset/config failure reports unknown and third-value query conflicts without overwrite', () => {
-  const { wb, file } = fixture(); save(wb, '{"future_native_key":"new"}'); const { request } = preview(wb);
+  const { wb, file } = fixture(); save(wb, '{"agents":{"oracle":{"model":"fixture/model"}},"future_native_key":"new"}'); const { request } = preview(wb);
   const atomic = wb.native.atomic.bind(wb.native);
   wb.native.atomic = (name, ...args) => { if (name.endsWith('.jsonc')) throw new Error('before replacement'); return atomic(name, ...args); };
   assert.equal(wb.operation(request).operation.state, 'unknown');
@@ -211,19 +218,19 @@ test('personal/opposite immutable prompt assets block preview', () => {
 
 test('guard stays outside native text and enabling requires explicit preview confirmation', () => {
   const { wb, root, file } = fixture();
-  save(wb, '{}', { settings: { ...settings, claudeGuardEnabled: true } });
+  save(wb, minimal, { settings: { ...settings, claudeGuardEnabled: true } });
   const { p, request } = preview(wb);
   assert.ok(p.requiredConfirmations.includes('guardEnable'));
   assert.equal(readBehaviorSettings({ root }).claudeGuardEnabled, false);
   rejects(() => wb.operation({ ...request, confirmations: request.confirmations.filter(item => item !== 'guardEnable') }), 'CONFIRMATION_REQUIRED');
   assert.equal(wb.operation(request).operation.state, 'applied');
   assert.equal(readBehaviorSettings({ root }).claudeGuardEnabled, true);
-  assert.equal(fs.readFileSync(file, 'utf8'), '{}');
+  assert.equal(parse(fs.readFileSync(file, 'utf8')).preset, 'omo-coworkers');
 });
 
 test('reviewed bytes/effects/assets cannot change between persisted preview and WAL', () => {
   for (const change of ['bytes', 'effects', 'assets', 'id']) {
-    const { wb, file } = fixture(); save(wb, '{"future_native_key":"original"}');
+    const { wb, file } = fixture(); save(wb, '{"agents":{"oracle":{"model":"fixture/model"}},"future_native_key":"original"}');
     const { request } = preview(wb), stored = wb.read('preview.json');
     if (change === 'bytes') stored.text = '{"future_native_key":"changed"}';
     if (change === 'effects') stored.settings.claudeGuardEnabled = true;
@@ -252,7 +259,7 @@ test('v5 HTTP routes reject v4 save and hot/restore; authenticated text save/res
   assert.equal((await call('/workbench/reset-defaults', { expectedRevision: 1, mutationId: 'mutation_reset', confirm: true })).status, 200);
 });
 
-test('R1 effective inherited prompts respect native child/root precedence and full versus append channels', () => {
+test('R1 switched-away inherited prompts stay opaque; compiled root/full/append prompt protection remains', () => {
   const { wb } = fixture();
   const full = wb.promptResources.prompts.find(source => source.path.endsWith('/document-writer.md')).text;
   const append = wb.promptResources.prompts.find(source => source.path.endsWith('/oracle_append.md')).text;
@@ -261,15 +268,16 @@ test('R1 effective inherited prompts respect native child/root precedence and fu
     const config = { preset: 'child.literal', presets: { 'parent.literal': nested ? { agents: entries } : entries,
       'child.literal': { extends: 'parent.literal', agents: { fixer: { inheritModelFrom: 'orchestrator' } } },
       unused: { extends: 'missing-unselected', 'document-writer': { prompt: 'opaque' } } } };
-    save(wb, JSON.stringify(config)); rejects(() => preview(wb), 'PERSONAL_CONTENT_BLOCKED');
-    config.agents = { 'document-writer': { prompt: full } };
-    save(wb, JSON.stringify(config)); assert.ok(preview(wb).p.assets.length);
-    delete config.agents;
-    config.presets['child.literal'].agents['document-writer'] = { prompt: full };
-    save(wb, JSON.stringify(config)); assert.ok(preview(wb).p.assets.length);
-    delete config.presets['child.literal'].agents['document-writer'];
-    entries['document-writer'].prompt = full;
-    save(wb, JSON.stringify(config)); assert.ok(preview(wb).p.assets.length);
+    // Those retained global presets become unselected; their inherited prompt
+    // must not be mistaken for the newly selected owned preset's effective body.
+    const oldSelected = fixture(JSON.stringify(config)); save(oldSelected.wb, minimal);
+    assert.ok(preview(oldSelected.wb).p.assets.length);
+    config.agents = { 'document-writer': { prompt: 'personal root body' } };
+    const rootCustom = fixture(JSON.stringify(config)); save(rootCustom.wb, minimal);
+    rejects(() => preview(rootCustom.wb), 'PERSONAL_CONTENT_BLOCKED');
+    config.agents['document-writer'].prompt = full;
+    const rootFull = fixture(JSON.stringify(config)); save(rootFull.wb, minimal);
+    assert.ok(preview(rootFull.wb).p.assets.length);
   }
   save(wb, JSON.stringify({ agents: { oracle: { prompt: append } } }));
   rejects(() => preview(wb), 'PERSONAL_CONTENT_BLOCKED');
@@ -279,14 +287,14 @@ test('R1 effective inherited prompts respect native child/root precedence and fu
   save(wb, JSON.stringify({ agents: { explore: { prompt: 'alias custom' }, explorer: { prompt: 'canonical custom' } } }));
   rejects(() => preview(wb), 'PERSONAL_CONTENT_BLOCKED');
   for (const presets of [{ a: { extends: 'a', agents: {} } }, { a: { extends: 'missing', agents: {} } }]) {
-    save(wb, JSON.stringify({ preset: 'a', presets })); rejects(() => preview(wb), 'INVALID_NATIVE_CONFIG');
+    save(wb, JSON.stringify({ preset: 'a', presets })); rejects(() => preview(wb), 'SOURCE_PRESET_UNSUPPORTED');
   }
 });
 
-test('R2 real child death after assets before creating exact empty-object native file stays unresolved', () => {
+test('R2 real child death after assets before creating native preset file stays unresolved', () => {
   const { wb, root, directory, file } = fixture();
   fs.unlinkSync(file); // Only this test's freshly created, known fixture target.
-  save(wb, '{}'); const { request } = preview(wb);
+  save(wb, minimal); const { request } = preview(wb);
   const moduleURL = new URL('../openchamber/native-config/native-workbench.mjs', import.meta.url).href;
   const script = `import {NativeWorkbench} from ${JSON.stringify(moduleURL)};
     const wb=new NativeWorkbench(${JSON.stringify({ root, directory })});
@@ -327,21 +335,27 @@ test('R1 pinned installed 3.0.8 read-only preset merge parity for prompt precede
   assert.equal(child.status, 0, child.stderr);
 });
 
-test('R5 flat custom agent named extends previews and publishes exact unmodified native bytes', () => {
+test('R5 explicit import resolves flat custom agent named extends into editable source before publication', () => {
   const { wb, file } = fixture();
   const text = '// custom agent, not inheritance\n{\n  "preset": "p",\n  "presets": {"p": {"extends": {"model": "provider/model"}}}\n}\n';
-  save(wb, text);
+  fs.writeFileSync(file, text);
+  wb.importNative({ expectedRevision: 0, mutationId: 'mutation_import_extends', confirm: true });
+  const imported = wb.snapshot().draft.text;
+  assert.equal(parse(imported).agents.extends.model, 'provider/model');
+  assert.equal(Object.hasOwn(parse(imported), 'presets'), false);
+  save(wb, imported);
   const { p, request } = preview(wb);
-  assert.equal(p.candidateHash, hash(text));
-  assert.equal(wb.snapshot().draft.text, text);
-  assert.equal(wb.read('preview.json').text, text);
-  assert.equal(fs.readFileSync(file, 'utf8'), '{}');
-  assert.equal(wb.operation(request).operation.state, 'applied');
+  assert.equal(p.sourceHash, hash(imported));
+  assert.equal(wb.snapshot().draft.text, imported);
+  assert.equal(wb.read('preview.json').text, imported);
   assert.equal(fs.readFileSync(file, 'utf8'), text);
+  assert.equal(wb.operation(request).operation.state, 'applied');
+  assert.equal(hash(fs.readFileSync(file, 'utf8')), p.candidateHash);
+  assert.equal(parse(fs.readFileSync(file, 'utf8')).presets['omo-coworkers'].agents.extends.model, 'provider/model');
 });
 
 test('R3 blocked missing-revision behavior source rejects before WAL and any native/assets/guard effect', () => {
-  const { wb, root, file } = fixture(); save(wb, '{}'); const { request } = preview(wb);
+  const { wb, root, file } = fixture(); save(wb, minimal); const { request } = preview(wb);
   const behavior = path.join(root, '.omo-coworkers/behavior.json'), outside = path.join(dir(), 'safe-target.json');
   fs.mkdirSync(path.dirname(behavior), { recursive: true, mode: 0o700 });
   fs.writeFileSync(outside, '{"version":1,"claudeGuardEnabled":false}', { mode: 0o600 });
@@ -356,7 +370,7 @@ test('R3 blocked missing-revision behavior source rejects before WAL and any nat
 });
 
 test('R3 pending matching native hash with invalid guard stays unknown until safely observable OFF', () => {
-  const { wb, root, directory, file } = fixture(); save(wb, '{"future_native_key":"after"}');
+  const { wb, root, directory, file } = fixture(); save(wb, '{"agents":{"oracle":{"model":"fixture/model"}},"future_native_key":"after"}');
   const { request } = preview(wb), atomic = wb.native.atomic.bind(wb.native);
   wb.native.atomic = (...args) => { const result = atomic(...args); if (args[0].endsWith('.jsonc')) throw new Error('response loss'); return result; };
   assert.equal(wb.operation(request).operation.state, 'unknown');

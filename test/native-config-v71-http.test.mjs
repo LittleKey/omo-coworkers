@@ -4,13 +4,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createService } from '../openchamber/service/main.mjs';
 
-test('v5 explicit native import preserves ACP native fields and whole-file publication consent', async () => {
+test('v5 explicit native import preserves ACP native fields and managed preset publication consent', async () => {
   const base = path.resolve('.opencode/work/workbench-fixtures');
   fs.mkdirSync(base, { recursive: true, mode: 0o700 });
   const root = fs.mkdtempSync(path.join(base, 'acp-http-'));
   const dataDir = fs.mkdtempSync(path.join(base, 'acp-private-'));
   const file = path.join(root, 'oh-my-opencode-slim.jsonc');
-  fs.writeFileSync(file, '{"acpAgents":{"claude":{"command":"personal","permissionMode":"reject","timeoutMs":2147483647,"env":{"TOKEN":"fixture-secret"}}}}', { mode: 0o600 });
+  const agents = { oracle: { model: 'fixture/oracle', variant: 'high' } };
+  fs.writeFileSync(file, JSON.stringify({ agents, acpAgents: { claude: { command: 'personal', permissionMode: 'reject',
+    timeoutMs: 2147483647, env: { TOKEN: 'fixture-secret' } } } }), { mode: 0o600 });
   const token = 'a'.repeat(48);
   const server = createService({ root, dataDir, token, catalog: { get: async () => ({models:[]}), dispose() {} } });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -34,7 +36,8 @@ test('v5 explicit native import preserves ACP native fields and whole-file publi
     const previewResponse = await call('/workbench/preview',{revision:2,mode:'publish'});
     assert.equal(previewResponse.status,200);
     const preview = previewResponse.body;
-    assert.ok(preview.requiredConfirmations.includes('wholeFileOverwrite'));
+    assert.ok(preview.requiredConfirmations.includes('managedPresetWrite'));
+    assert.equal(preview.requiredConfirmations.includes('wholeFileOverwrite'), false);
     assert.equal(JSON.stringify(preview).includes('fixture-secret'),false);
     const request = { operationId:'http_operation_1',previewId:preview.previewId,revision:2,
       diffDigest:preview.diffDigest,targetId:preview.writeTarget.targetId,confirmations:[] };
@@ -44,6 +47,14 @@ test('v5 explicit native import preserves ACP native fields and whole-file publi
     assert.equal(applied.body.operation.state,'applied');
     assert.equal(applied.body.operation.runtime,'pending');
     const native=JSON.parse(fs.readFileSync(file));
+    assert.equal(native.preset, 'omo-coworkers');
+    assert.deepEqual(native.agents, agents);
+    assert.equal(native.presets[native.preset].agents.oracle.model, 'fixture/oracle');
+    assert.equal(native.acpAgents.claude.command, 'personal');
+    assert.equal(native.acpAgents.claude.permissionMode, 'ask');
+    assert.equal(native.acpAgents.claude.timeoutMs, 2147483647);
+    assert.equal(native.acpAgents.claude.wrapperModel, 'fixture/wrapper');
+    assert.equal(native.acpAgents.claude.cwd, 'relative');
     assert.equal(native.acpAgents.claude.env.TOKEN,'fixture-secret');
     assert.equal(native.acpAgents.claude.env.CLAUDE_CODE_DISABLE_CLAUDE_MDS,'1');
     assert.equal(native.acpAgents.claude.requestedVariant,undefined);

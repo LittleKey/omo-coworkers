@@ -1,4 +1,4 @@
-export const VERSION = "9.0.0"
+export const VERSION = "9.1.0"
 const routes=new Set(["GET /workbench","GET /models","POST /workbench/context","PATCH /workbench/draft","POST /workbench/import-native","POST /workbench/reset-defaults","POST /workbench/preview","POST /workbench/operations"])
 function catalogRoute(method,path){
   if(method!=="GET"||!path.startsWith("/models?")||path.includes("#"))return false

@@ -10,11 +10,11 @@ const base = fileURLToPath(new URL('../openchamber/native-config/', import.meta.
 const file = path.join(base, 'defaults/oh-my-opencode-slim.json');
 const read = name => JSON.parse(fs.readFileSync(path.join(base, name), 'utf8'));
 const config = read('defaults/oh-my-opencode-slim.json');
-const env = { CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1', CLAUDE_CODE_DISABLE_BUNDLED_SKILLS: '1',
-  CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '0' };
+const env = { ANTHROPIC_MODEL: 'claude-opus-5-5', CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1', CLAUDE_CODE_DISABLE_BUNDLED_SKILLS: '1',
+  CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '0', CLAUDE_CODE_EFFORT_LEVEL: 'xhigh' };
 const council = { default_preset: 'default', presets: { default: {
   'gpt-6-astra': { model: 'magpie/auto/gpt-6-astra', variant: 'xhigh' },
-  'gpt-6.1-sol': { model: 'magpie/auto/gpt-6.1-sol', variant: 'xhigh' }
+  'gemini-4-neon': { model: 'magpie/auto/gemini-4-neon', variant: 'high' }
 } } };
 
 test('native default has complete ordinary roles and approved critical invariants', () => {
@@ -29,7 +29,8 @@ test('native default has complete ordinary roles and approved critical invariant
   }
   assert.deepEqual(config.disabled_agents, []);
   assert.deepEqual(config.council, council);
-  assert.equal(config.agents.oracle.model, 'magpie/auto/gemini-4-neon');
+  assert.equal(config.agents.oracle.model, 'magpie/auto/gpt-6-astra');
+  assert.equal(config.agents.oracle.variant, 'xhigh');
   assert.equal(config.agents.councillor.model, 'openai/gpt-6-astra');
 });
 
@@ -51,7 +52,7 @@ test('default is plain native input without private metadata, host paths or embe
   assert.deepEqual(Object.keys(config), ['agents', 'disabled_agents', 'acpAgents', 'council']);
   const text = fs.readFileSync(file, 'utf8');
   assert.equal(text, JSON.stringify(config, null, 2) + '\n');
-  const forbidden = /^(?:requestedVariant|requestVariant|models|meta|settings|guard|extensions|hooks|\$schema|liveConfigRefresh|presetRouting|sidebar|ANTHROPIC_MODEL|CLAUDE_CODE_EFFORT_LEVEL)$|secret|token|password|credential|api[_-]?key/i;
+  const forbidden = /^(?:requestedVariant|requestVariant|models|meta|settings|guard|extensions|hooks|\$schema|liveConfigRefresh|presetRouting|sidebar)$|secret|token|password|credential|api[_-]?key/i;
   function inspect(value) {
     if (typeof value === 'string') assert.ok(!/^(?:\/|[A-Za-z]:\\|~\/)|\/home\/|\/Users\//.test(value), value);
     else if (value && typeof value === 'object') for (const [key, child] of Object.entries(value)) {

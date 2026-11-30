@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import { NativeFilesystem } from './native-filesystem.mjs';
 import { NativeError, hash, parse } from './native-primitives.mjs';
 import { loadPromptResources } from './prompt-resources.mjs';
-import { validateNativeText } from './native-input-validation.mjs';
+import { compilePreset, importNativeSource, isNativeAgentMap, validateSourceText } from './native-preset.mjs';
 import { readBehaviorSettings, updateBehaviorSettings } from '../service/behavior-settings.mjs';
 
 const fail = code => { throw new NativeError(code); };
@@ -14,7 +14,7 @@ const exact = (value, keys) => value && typeof value === 'object' && !Array.isAr
   Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
 const settingsValid = value => exact(value, ['allowGlobalWrites', 'claudeGuardEnabled']) &&
   Object.values(value).every(item => typeof item === 'boolean');
-const authority = ['wholeFileOverwrite', 'nativeCandidateRoot', 'defaultManagedHost', 'workPaused', 'overwriteAuthority', 'userConsent'];
+const authority = ['managedPresetWrite', 'nativeCandidateRoot', 'defaultManagedHost', 'workPaused', 'overwriteAuthority', 'userConsent'];
 const confirmations = (settings, behavior) => [...authority,
   ...(settings.claudeGuardEnabled !== behavior.claudeGuardEnabled ? ['guardChange'] : []),
   ...(settings.claudeGuardEnabled && !behavior.claudeGuardEnabled ? ['guardEnable'] : [])];
@@ -58,7 +58,7 @@ function effectivePrompts(config) {
     const flat = Object.fromEntries(Object.entries(preset).filter(([key]) => !['agents', 'extends', 'marketplace'].includes(key)));
     // Structured native agent dictionaries have record entries. Other flat
     // agent-shaped `agents` declarations cannot define a managed prompt here.
-    const nested = object(preset.agents) && Object.values(preset.agents).every(object) ? preset.agents : {};
+    const nested = isNativeAgentMap(preset.agents) ? preset.agents : {};
     chain.push(canonical(merge(flat, nested)));
     name = typeof preset.extends === 'string' ? preset.extends : undefined;
   }
@@ -89,7 +89,7 @@ export class NativeWorkbench {
     if (fs.statSync(this.directory).mode & 0o077) fail('UNSAFE_PATH');
     this.legacyAvailable = fs.existsSync(path.join(directory, 'workbench-state.json'));
     this.defaultText = fs.readFileSync(new URL('./defaults/oh-my-opencode-slim.json', import.meta.url), 'utf8');
-    validateNativeText(this.defaultText);
+    validateSourceText(this.defaultText);
     this.disk.withLock(() => {
       this.recoverSave();
       if (!this.disk.safe('metadata.json')) {
@@ -216,7 +216,7 @@ export class NativeWorkbench {
       const { meta } = this.readState(), requestHash = digest({ kind, ...body }), prior = meta.mutations.find(m => m.id === body.mutationId);
       if (prior) { if (prior.hash !== requestHash) fail('MUTATION_MISMATCH'); return { ok: true, revision: prior.revision, replayed: true }; }
       return this.saveLocked({ expectedRevision: body.expectedRevision, mutationId: body.mutationId,
-        text: kind === 'defaults' ? this.defaultText : this.target().text, settings: meta.settings }, requestHash);
+        text: kind === 'defaults' ? this.defaultText : importNativeSource(this.target().text), settings: meta.settings }, requestHash);
     }, true);
   }
   importNative(body) { return this.replace(body, 'native'); }
@@ -227,15 +227,16 @@ export class NativeWorkbench {
       const { meta, text } = this.readState(); if (meta.revision !== body.revision) fail('STALE_REVISION');
       const target = this.target(), behavior = readBehaviorSettings({ root: this.root });
       if (behavior.source === 'blocked') fail('UNSAFE_PATH');
-      const changes = [...diff(parse(target.text), validateNativeText(text)), ...guardChanges(meta.settings, behavior)], assets = this.assets(text);
+      const candidate = compilePreset(text, target.text);
+      const changes = [...diff(candidate.before, candidate.config), ...guardChanges(meta.settings, behavior)], assets = this.assets(candidate.text);
       const requiredConfirmations = confirmations(meta.settings, behavior);
-      const p = { format: 5, previewId: crypto.randomUUID(), revision: meta.revision, text,
-        candidateHash: hash(text), diffDigest: digest({ changes, assets, candidateHash: hash(text), settings: meta.settings }),
+      const p = { format: 6, previewId: crypto.randomUUID(), revision: meta.revision, text, sourceHash: hash(text),
+        candidateHash: hash(candidate.text), diffDigest: digest({ changes, assets, candidateHash: hash(candidate.text), settings: meta.settings }),
         assets, settings: meta.settings, requiredConfirmations,
         target: { path: target.path, relative: target.relative, targetId: target.targetId, rootId: target.rootId, snapshot: target.snapshot },
         beforeHash: hash(target.text), behaviorRevision: behavior.revision, expiresAt: this.now() + 86400000 };
       this.put('preview.json', p);
-      const { text: candidate, target: bound, beforeHash, behaviorRevision, settings, format, ...visible } = p;
+      const { text: source, target: bound, beforeHash, behaviorRevision, settings, format, ...visible } = p;
       return { ok: true, mode: 'publish', ...visible, changes, writeTarget: { path: bound.path, targetId: bound.targetId },
         blockers: meta.settings.allowGlobalWrites ? [] : ['READ_ONLY'] };
     }, true);
@@ -251,24 +252,25 @@ export class NativeWorkbench {
       if (records.length >= 128) fail('CAPACITY');
       if (records.some(name => ['pending', 'unknown'].includes(this.read(name)?.state))) fail('RECOVERY_REQUIRED');
       const p = this.read('preview.json');
-      if (!exact(p, ['format', 'previewId', 'revision', 'text', 'candidateHash', 'diffDigest', 'assets', 'settings',
+      if (!exact(p, ['format', 'previewId', 'revision', 'text', 'sourceHash', 'candidateHash', 'diffDigest', 'assets', 'settings',
         'requiredConfirmations', 'target', 'beforeHash', 'behaviorRevision', 'expiresAt']) ||
         !settingsValid(p.settings) || !Number.isSafeInteger(p.revision) || p.revision < 0 || p.revision > meta.revision ||
         !Number.isSafeInteger(p.expiresAt) || typeof p.text !== 'string' ||
         !exact(p.target, ['path', 'relative', 'targetId', 'rootId', 'snapshot']) || !Array.isArray(p.requiredConfirmations) ||
-        p.format !== 5 || p.previewId !== body.previewId || p.revision !== body.revision ||
-        p.diffDigest !== body.diffDigest || p.expiresAt < this.now() || hash(p.text) !== p.candidateHash) fail('STALE_PREVIEW');
-      validateNativeText(p.text);
+        p.format !== 6 || p.previewId !== body.previewId || p.revision !== body.revision ||
+        p.diffDigest !== body.diffDigest || p.expiresAt < this.now() || hash(p.text) !== p.sourceHash) fail('STALE_PREVIEW');
+      validateSourceText(p.text);
       if (p.target.targetId !== body.targetId || digest([...new Set(body.confirmations)].sort()) !== digest([...p.requiredConfirmations].sort())) fail('CONFIRMATION_REQUIRED');
       return this.native.withLock(() => {
         const target = this.target(), behavior = readBehaviorSettings({ root: this.root });
         if (behavior.source === 'blocked') fail('UNSAFE_PATH');
         if (target.targetId !== p.target.targetId || target.path !== p.target.path || digest(target.snapshot) !== digest(p.target.snapshot) || hash(target.text) !== p.beforeHash ||
           behavior.revision !== p.behaviorRevision) fail('CONFLICT');
-        const assets = this.assets(p.text), changes = [...diff(parse(target.text), validateNativeText(p.text)), ...guardChanges(p.settings, behavior)];
+        const candidate = compilePreset(p.text, target.text);
+        const assets = this.assets(candidate.text), changes = [...diff(candidate.before, candidate.config), ...guardChanges(p.settings, behavior)];
         const required = confirmations(p.settings, behavior);
-        if (digest(required) !== digest(p.requiredConfirmations) || digest(assets) !== digest(p.assets) ||
-          digest({ changes, assets, candidateHash: hash(p.text), settings: p.settings }) !== p.diffDigest) fail('STALE_PREVIEW');
+        if (hash(candidate.text) !== p.candidateHash || digest(required) !== digest(p.requiredConfirmations) || digest(assets) !== digest(p.assets) ||
+          digest({ changes, assets, candidateHash: hash(candidate.text), settings: p.settings }) !== p.diffDigest) fail('STALE_PREVIEW');
         const op = { format: 5, operationId: body.operationId, requestHash, revision: p.revision,
           state: 'pending', code: null, nativeHash: p.candidateHash, beforeHash: p.beforeHash,
           path: target.path, relative: target.relative, targetId: target.targetId, rootId: target.rootId, assets,
@@ -280,7 +282,7 @@ export class NativeWorkbench {
             if (!source || hash(source.text) !== asset.hash) fail('PAYLOAD_CHANGED');
             this.native.atomic(asset.path, source.text, 0o600, null);
           }
-          this.native.atomic(target.relative, p.text, target.snapshot?.mode ?? 0o600, target.snapshot);
+          this.native.atomic(target.relative, candidate.text, target.snapshot?.mode ?? 0o600, target.snapshot);
           if (behavior.claudeGuardEnabled !== op.guard) updateBehaviorSettings({ root: this.root,
             revision: behavior.revision, claudeGuardEnabled: op.guard, confirmEnable: body.confirmations.includes('guardEnable') });
           return this.statusLocked(op.operationId);

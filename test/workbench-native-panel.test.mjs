@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
 import * as model from '../openchamber/panel/model.js'
+import * as fields from '../openchamber/panel/fields.js'
 import {createDiagnostics} from '../openchamber/panel/diagnostics.js'
 const native='// keep comment\n{"agents":{"designer":{"model":"p/a/b","skills":[]}},"custom":{"x":1},}'
 const snapshot=()=>({apiVersion:5,revision:1,draft:{text:native,hash:'draft'},settings:{allowGlobalWrites:true,claudeGuardEnabled:false},defaults:{text:'{}',hash:'default'},capabilities:{publish:true},legacyAvailable:true})
@@ -49,8 +50,8 @@ async function harness(options={}){
   const host={onReady:fn=>fn({directory:'/fixture/project'}),onDirectory:fn=>directoryListener=fn,serviceRequest:async input=>{
     calls.push(input);const body=input.body?JSON.parse(input.body):undefined;let data
     if(input.path==='/workbench')data={ok:true,...(options.initial??snapshot())}
-    else if(input.path==='/workbench/draft')data=receipt(body)
-    else if(input.path==='/workbench/reset-defaults'||input.path==='/workbench/import-native')data=receipt({text:'{}',settings:snapshot().settings})
+    else if(input.path==='/workbench/draft')data=options.patchReply?await options.patchReply(body):receipt(body)
+    else if(input.path==='/workbench/reset-defaults'||input.path==='/workbench/import-native')data=input.path==='/workbench/import-native'&&options.importReply?await options.importReply(body):receipt({text:'{}',settings:snapshot().settings})
     else if(input.path==='/workbench/preview')data=options.previewReply??{ok:true,previewId:'preview',revision:1,diffDigest:'digest',candidateHash:'draft',expiresAt:Date.now()+60000,changes:[{keys:['custom','x'],kind:'deleted',before:1,after:null}],requiredConfirmations:['wholeFileOverwrite','nativeCandidateRoot','guardChange'],writeTarget:{targetId:'target',path:'/fixture/omo.json'},assets:[{path:'guard.json',hash:'guard'}],blockers:[]}
     else if(input.path==='/workbench/operations'){if(!options.operationReply)throw Error('lost');data=options.operationReply(body)}
     else if(input.path.startsWith('/workbench/operations/'))data=options.queryReply?options.queryReply(input):{ok:true,operation:{operationId:input.path.split('/').at(-1),state:'applied'}}
@@ -58,25 +59,26 @@ async function harness(options={}){
     return {status:data.ok===false?409:200,body:JSON.stringify(data)}
   }}
   const deps={...model,createDraftQueue:(s,send,onChange)=>model.createDraftQueue(s,send,onChange,fn=>{timers.push(fn)},()=>{}),connectHost:()=>host,applyHostReady:()=>{},createDiagnostics,document,window:{addEventListener:(n,fn)=>events[n]=fn},localStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},setInterval:()=>{},setTimeout:fn=>timers.push(fn),clearTimeout:()=>{}}
+  Object.assign(deps,fields)
   const source=(await readFile(new URL('../openchamber/panel/app.js',import.meta.url),'utf8')).replace(/^import .*$/gm,'')
   await new (Object.getPrototypeOf(async function(){}).constructor)(...Object.keys(deps),source)(...Object.values(deps));await Promise.resolve()
   return {elements,document,calls,timers,events,storage,emitDirectory:d=>directoryListener(d),find:(root,label)=>descendants(elements[root]).find(n=>n.tagName==='button'&&n.textContent===label)}
 }
-test('actual handlers retain invalid raw input through navigation/export/unload, roles are readonly',async()=>{
-  const a=await harness();assert.match(content(a.elements.detail),/p\/a\/b/);assert.equal(descendants(a.elements.detail).some(n=>n.tagName==='textarea'),false)
+test('actual handlers retain invalid raw input through navigation/export/unload with typed roles',async()=>{
+  const a=await harness();assert.equal(descendants(a.elements.detail).find(n=>n.dataset.path==='["agents","designer","model"]').value,'p/a/b')
   a.elements['tab-settings'].onclick();let text=a.document.getElementById('native-text');text.value='{"secret":';text.oninput();a.elements['tab-roles'].onclick();a.elements['tab-settings'].onclick();assert.equal(a.document.getElementById('native-text').value,'{"secret":')
   let warned=false;a.events.beforeunload({preventDefault(){warned=true}});assert.equal(warned,true)
   a.find('settings-view','导出草稿原文').onclick();assert.equal(a.elements['data-text'].textContent,'{"secret":');assert.equal(a.calls.some(c=>c.method==='PATCH'),false)
   assert.doesNotMatch(content(a.elements['settings-view']),/默认有更新/)
 })
-test('actual native defaults expose both acpAgents readonly references with native paths',async()=>{
+test('actual native defaults expose both acpAgents typed fields with native paths',async()=>{
   const text=await readFile(new URL('../openchamber/native-config/defaults/oh-my-opencode-slim.json',import.meta.url),'utf8')
   const a=await harness({initial:{...snapshot(),draft:{text,hash:'actual-default'},defaults:{text,hash:'actual-default'}}})
   for(const id of ['claude','antigravity']){
     const entry=a.find('list',id);assert.ok(entry,`${id} appears in native role list`);entry.onclick()
     assert.ok(content(a.elements.detail).includes(JSON.stringify(['acpAgents',id])))
     assert.match(content(a.elements.detail),/ACP 内部模型/)
-    assert.equal(descendants(a.elements.detail).some(n=>['input','textarea','select'].includes(n.tagName)),false)
+    assert.equal(descendants(a.elements.detail).some(n=>n.dataset.path?.startsWith('["acpAgents"')),true)
   }
   a.elements['tab-settings'].onclick();assert.equal(a.document.getElementById('native-text').value,text)
   assert.equal(a.calls.some(c=>c.method==='PATCH'),false)
