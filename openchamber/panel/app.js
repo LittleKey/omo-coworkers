@@ -1,222 +1,1210 @@
-import { connectHost } from "./vendor/host.js"
-import { applyHostReady } from "./vendor/theme.js"
-import { request, clone, parseNative, modelId, createDraftQueue, usablePreview, catalogPath } from "./model.js"
-import { createDiagnostics } from "./diagnostics.js"
-import { fieldValue, editField, typedValue } from "./fields.js"
-const $=id=>document.getElementById(id)
-const el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n}
-const button=(text,fn,cls)=>{const b=el("button",text,cls);b.type="button";b.onclick=fn;return b}
-const note=text=>el("small",text)
-const check=(text,value,fn)=>{const l=el("label",undefined,"check"),i=el("input");i.type="checkbox";i.checked=value;i.onchange=()=>fn(i.checked);l.append(i,document.createTextNode(text));return l}
-const trace=createDiagnostics()
-let host,snapshot,queue,tab="roles",selected=null,preview=null,previewText="",operation=null,operationBusy=false,previewBusy=false,actionBusy=false,logs=false,logTimer
-let catalog={models:[],status:"waiting"},catalogEpoch=0,contextEpoch=0,contextDirectory,refreshing=false
-const operationStorageKey="omo-workbench-pending-operation-v5"
-const fieldDrafts=new Map()
-const suggestionLists=[]
-let detailSession=null
-let fieldSequence=0
-const memory=()=>queue.state.memory
-const call=(method,path,body)=>request({serviceRequest:input=>logs?trace.serviceRequest(host,input):host.serviceRequest(input)},method,path,body)
-function banner(text,actions=[]){const b=$("banner");b.replaceChildren();b.hidden=!text;if(text)b.append(document.createTextNode(text));for(const [label,fn]of actions)b.append(button(label,fn))}
-// Server codes only: neither raw parser errors nor draft values enter diagnostics or error banners.
-function error(e){const messages={UNSUPPORTED_PRESET_IMPORT:"当前预设含 marketplace 激活，暂不能转换为平铺草稿；现有草稿未更改。",EMPTY_AGENT_PRESET:"没有可发布的角色，请添加至少一个角色后重新预览；私有草稿已保留。",SOURCE_PRESET_UNSUPPORTED:"维护源包含 preset / presets；请在高级原文中整理为独立配置后重新预览。不会自动转换。",ROOT_AGENT_OVERRIDES:"全局根 agents 与受管 preset 存在冲突，根配置保持原样；请人工核对后重新预览。",INVALID_NATIVE_TARGET:"目标或合成后的配置无效；请人工核对目标配置，未执行自动修复。",STALE_PREVIEW:"预览已过期或发布格式已更新；请重新预览。旧操作只能查询结果。"};banner(`未完成 · ${/^[A-Z_]+$/.test(e?.code||"")?e.code:"REQUEST_FAILED"}。${messages[e?.code]||""}本页输入已保留。`)}
-function openDialog(id){const d=$(id);d.returnFocus=document.activeElement;d.showModal()}
-for(const id of ["picker","review","data-dialog","import-dialog"])$(id).addEventListener("close",()=>{$(id).returnFocus?.focus();renderFooter()})
-function showData(title,text,confirm){$("data-title").textContent=title;$("data-text").textContent=text;$("data-confirm").hidden=!confirm;$("data-confirm").onclick=()=>{$("data-dialog").close();return confirm?.()};openDialog("data-dialog")}
-function exportText(){showData("原生草稿原文 · 可复制保存",memory().text)}
-const busy=()=>operationBusy||Boolean(operation)||previewBusy||actionBusy
-function stateChanged(){
-  renderFooter();renderList()
-  if(["conflict","failed"].includes(queue.state.phase))banner(queue.state.phase==="conflict"?"草稿已被其他页面更新；本页输入仍保留。请先导出，再明确选择读取最新。":queue.state.error?.code==="UNSUPPORTED_PRESET_IMPORT"?"未完成 · UNSUPPORTED_PRESET_IMPORT。当前预设含 marketplace 激活，暂不能转换为平铺草稿；现有草稿未更改。":"保存未完成；本页输入仍保留。可重试同一请求；如需放弃此请求，请先导出再读取最新草稿。",[["导出本页原文",exportText],["放弃本页并读取最新",()=>showData("读取最新草稿","替换本页原文，不覆盖服务器。未完成的字段输入仍保留，可在设置中逐项取消；导出原文不包含这些未完成字段。",async()=>{try{const next=await call("GET","/workbench");queue.acceptLatest(next);snapshot=next;banner("");render()}catch(e){error(e)}})]])
+// OMO-Coworkers native configuration workbench — DOM/behaviour restored from the accepted
+// prototype (.opencode/work/configuration-ux-redesign/hydrogen/prototype.html) and wired to the
+// real API v5 through model.js. The backend stays the only writer: every edit is a private
+// draft autosave; publishing goes through a fixed server preview and its confirmations.
+import { connectHost } from './vendor/host.js'
+import { applyHostReady } from './vendor/theme.js'
+import { request, parseNative, modelId, createDraftQueue, usablePreview, catalogPath } from './model.js'
+import { createDiagnostics } from './diagnostics.js'
+import { editField } from './fields.js'
+import { $, h, badge, button, banner, setTone, bytes } from './dom.js'
+import { mountCombobox, resetCombos, refreshCombos } from './combobox.js'
+import { mountOrderedList, focusAddInput } from './lists.js'
+import { renderChangeReview } from './diff.js'
+import { createEditor } from './editor.js'
+
+const trace = createDiagnostics()
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
+const objectValue = value => value !== null && typeof value === 'object' && !Array.isArray(value) ? value : null
+const UNSAFE = new Set(['__proto__', 'constructor', 'prototype'])
+
+let host, snapshot, queue
+let tab = 'roles'
+let selected = null
+let preview = null, previewText = '', previewError = '', renderedPreviewId = null
+let operation = null, operationBusy = false, previewBusy = false, actionBusy = false, applied = false
+let logs=false, logTimer = null
+let catalog = { models: [], status: 'waiting', diagnostics: [] }
+let catalogRaw = null
+let catalogEpoch = 0, contextEpoch = 0, contextDirectory = null, refreshing = null // null | { epoch, generation, directory } (the request that owns the in-flight refresh)
+const operationStorageKey = 'omo-workbench-pending-operation-v5'
+const fieldDrafts = new Map()
+const acknowledgements = new Set()
+const ui = { listState: {}, undo: null, undoMsg: '' }
+let pickerOrigin = null
+let confirmAction = null
+let pickerActive = -1
+
+const memory = () => queue.state.memory
+const parsedOrNull = () => { try { return parseNative(memory().text) } catch { return null } }
+const busy = () => operationBusy || Boolean(operation) || previewBusy || actionBusy
+
+const labels = {
+  managedPresetWrite: '我确认更新受管 preset 并切换全局 preset 指向，保留其他全局配置',
+  nativeCandidateRoot: '我确认显示的默认配置目录是本次写入目标',
+  defaultManagedHost: '我确认修改的是扩展服务所在主机的文件',
+  workPaused: '我已暂停其他配置修改',
+  overwriteAuthority: '我授权更新受管 preset 与预览所列字段',
+  userConsent: '我同意本次写入，不将写入视为运行态已生效',
+  guardChange: '我确认独立 claudeGuard 守卫的启用或关闭变更',
+  guardEnable: '我确认启用全局 claudeGuard 守卫',
 }
-function parsed(){try{return parseNative(memory().text)}catch{return null}}
-function roleEntries(){
-  const doc=parsed();if(!doc)return []
-  const roles=["agents","acpAgents"].flatMap(root=>doc[root]&&typeof doc[root]==="object"&&!Array.isArray(doc[root])?Object.entries(doc[root]).filter(([,r])=>r&&typeof r==="object"&&!Array.isArray(r)).map(([id,r])=>({id,root,r,path:[root,id],key:JSON.stringify([root,id])})):[])
-  if(doc.council&&typeof doc.council==="object")roles.push({id:"Council",root:"council",r:doc.council,path:["council"],key:'["council"]'})
-  return roles
+const messages = {
+  UNSUPPORTED_PRESET_IMPORT: '当前预设含 marketplace 激活，暂不能转换为平铺草稿；现有草稿未更改。',
+  EMPTY_AGENT_PRESET: '没有可发布的角色，请添加至少一个角色后重新预览；私有草稿已保留。',
+  SOURCE_PRESET_UNSUPPORTED: '维护源包含 preset / presets；请在高级原文中整理为独立配置后重新预览。不会自动转换。',
+  ROOT_AGENT_OVERRIDES: '全局根 agents 与受管 preset 存在冲突，根配置保持原样；请人工核对后重新预览。',
+  INVALID_NATIVE_TARGET: '目标或合成后的配置无效；请人工核对目标配置，未执行自动修复。',
+  STALE_PREVIEW: '预览已过期或发布格式已更新；请重新预览。旧操作只能查询结果。',
+  PERSONAL_CONTENT_BLOCKED: '提示词资源含个人内容保护拦截；请核对服务端指出的资源。',
+  READ_ONLY: '当前为只读模式，未执行发布写入。',
+  RECOVERY_REQUIRED: '目标需要恢复处理；未执行自动重试。',
 }
-function fieldRows(parent,value,path){
-  const row=el("div",undefined,"field-row"),key=JSON.stringify(path),name=String(path.at(-1)),label=el("label",name);parent.append(row);row.append(label)
-  // Every live row shares the last text committed by this detail. Local scalar
-  // edits advance it without rebuilding controls; raw replacements and detached
-  // callbacks cannot advance it, even when the old path still happens to exist.
-  const session=detailSession
-  const assertCurrent=()=>{if(session!==detailSession||session.text!==memory().text)throw Error("原字段已改变或控件已过期；请重新打开角色后操作")}
-  const commit=text=>{session.text=text;queue.editText(text)}
-  const id=`field-${++fieldSequence}`;label.setAttribute("for",id)
-  if(value!==null&&typeof value==="object"){
-    const nested=el("div",undefined,"field-nested");row.append(nested)
-    for(const [k,v]of Object.entries(value))fieldRows(nested,v,[...path,Array.isArray(value)?Number(k):k])
-    if(!Object.keys(value).length)row.append(note(Array.isArray(value)?"空列表 []":"空对象 {}"))
-    const nameInput=el("input");nameInput.placeholder="新字段名";nameInput.setAttribute("aria-label",`${name} 新字段名`)
-    const type=el("select");type.setAttribute("aria-label",`${name} 新字段类型`);for(const t of ["string","number","boolean","object","array"]){const option=el("option",t);option.value=t;type.append(option)}type.value="string"
-    if(!Array.isArray(value))row.append(nameInput);row.append(type,button(Array.isArray(value)?"添加项目":"添加字段",()=>{
-      try{assertCurrent()}catch(e){banner(e.message);return}
-      const k=Array.isArray(value)?fieldValue(parsed(),path)?.length:nameInput.value
-      if(k===""||k===undefined||(!Array.isArray(value)&&Object.hasOwn(fieldValue(parsed(),path)||{},k)))return
-      if(path[0]==="acpAgents"&&path.length===2&&k==="requestedVariant"){banner("ACP 不支持 requestedVariant；请使用外部代理自己的设置。");return}
-      try{commit(editField(memory().text,[...path,k],({string:"",number:0,boolean:false,object:{},array:[]})[type.value]));renderDetail()}catch(e){banner(e.message)}
-    }))
-  }else{
-    const type=typeof value,control=el(type==="string"&&(value.length>100||/prompt|routing/i.test(name))?"textarea":"input");control.id=id;control.dataset.path=key
-    const pending=fieldDrafts.get(key);let renderedBase=JSON.stringify(value);control.type=type==="boolean"?"checkbox":"text";if(type==="number")control.inputMode="decimal"
-    control.value=pending?.raw??(value===null?"null":String(value));control.checked=Boolean(value)
-    if(value===null){control.readOnly=true;row.append(note("null · 如需改变类型，可移除后添加"))}
-    if(path[0]==="acpAgents"&&path.length===3&&name==="requestedVariant"){control.readOnly=true;row.append(note("此字段不受 ACP 支持；保留原值，不生成新值"))}
-    const hint=note(pending?.error||"");hint.setAttribute("role","status");control.setAttribute("aria-invalid",String(Boolean(pending)))
-    const apply=()=>{
-      const raw=type==="boolean"?control.checked:control.value,old=fieldDrafts.get(key),base=old?old.base:renderedBase
-      try{
-        assertCurrent()
-        if(base!==JSON.stringify(fieldValue(parsed(),path)))throw Error("原字段已改变；请取消此输入后重新编辑")
-        const next=type==="boolean"?raw:typedValue(raw,type)
-        const text=editField(memory().text,path,next);fieldDrafts.delete(key);renderedBase=JSON.stringify(next);hint.textContent="";control.setAttribute("aria-invalid","false");commit(text);refreshSuggestions()
-      }catch(e){fieldDrafts.set(key,{raw,base,error:e.message});hint.textContent=e.message;control.setAttribute("aria-invalid","true");renderFooter()}
-    }
-    if(type==="boolean")control.onchange=apply;else if(!control.readOnly)control.oninput=apply
-    row.append(control,hint,button("取消未完成输入",()=>{if(session!==detailSession)return;fieldDrafts.delete(key);renderDetail();renderFooter()}))
-    if(["model","wrapperModel","variant"].includes(name)){
-      const list=el("datalist");list.id=`${id}-suggestions`;list.dataset.suggestions=name;list.dataset.parent=JSON.stringify(path.slice(0,-1));control.setAttribute("list",list.id);row.append(list)
-      suggestionLists.push({list,name,path:path.slice(0,-1)});fillSuggestions(list,name,path.slice(0,-1))
-    }
-  }
-  if(path.length>1)row.append(button("移除字段",()=>{
-    if(fieldDrafts.size){banner("请先修正或取消未完成的字段输入。");return}
-    try{assertCurrent();commit(editField(memory().text,path,null,{remove:true}));renderDetail()}catch(e){banner(e.message)}
-  }))
+const catalogLabels = { waiting: '等待模型目录', live: 'CLI 目录 · 运行时未验证', available: 'CLI 目录 · 运行时未验证', stale: '缓存目录 · 可能过期', ambiguous: '目录来源不明确', forbidden: '目录未授权', unbound: '尚未关联目录', unavailable: '目录暂不可用' }
+const diagnosticLabels = { timeout: '超时（每条命令 18 秒上限）', 'location-mismatch': '来源目录失配', 'output-limit': '结果超限', 'malformed-output': '结果格式无效', 'cli-failed': 'CLI 未完成' }
+const blockerText = {
+  READ_ONLY: ['只读阻断：READ_ONLY（allowGlobalWrites 已关闭）', '当前工作台处于只读保护模式，可自由检查所有语义差异，但禁止提交写入操作。', '开启写入权限', () => { queue.editSetting('allowGlobalWrites', true); renderSettings(); renderStatus() }],
+  ROOT_AGENT_OVERRIDES: ['发布阻断：ROOT_AGENT_OVERRIDES（目标根级 agents 覆盖冲突）', '全局根 agents 与受管 preset 存在冲突，根配置保持原样。可点击“导入原生”吸收根级覆盖，或先清理目标文件中的根级冲突键后再预览。', '前往导入原生', openImport],
+  STALE_PREVIEW: ['快照已到期：STALE_PREVIEW', '预览已过期或发布格式已更新；请重新生成预览。旧操作只能查询结果。', '重新生成预览', openPreview],
+  UNSAFE_OR_UNAVAILABLE_TARGET: ['发布阻断：目标不可用或不安全', '服务端未绑定可写目标，不能生成预览或发布。', '打开原始 JSONC', openRawModal],
+  OPERATION_PENDING: ['发布结果待查询', '上一次发布结果未确认；在查询到结果前不会再次发布。', '查询状态', queryOperation],
+  TARGET_MISMATCH: ['发布阻断：预览目标不可用', '预览返回的目标标识缺失或不一致，不能发布；请重新生成预览。', '重新生成预览', openPreview],
+  FIELD_DRAFTS: ['存在未完成的字段输入', '以下输入未写入草稿；请取消或修正后再发布。', null],
 }
-function fillSuggestions(list,name,path){
-  list.replaceChildren();const role=fieldValue(parsed(),path),model=role?.model??role?.wrapperModel
-  const values=name==="variant"?(catalog.models||[]).find(m=>modelId(m)===model)?.variants||[]:(catalog.models||[]).map(modelId)
-  for(const value of values){if(typeof value!=="string")continue;const option=el("option");option.value=value;list.append(option)}
+
+function call(method, path, body) {
+  return request({ serviceRequest: input => (logs ? trace.serviceRequest(host,input) : host.serviceRequest(input)) }, method, path, body)
 }
-function refreshSuggestions(){for(const {list,name,path}of suggestionLists)fillSuggestions(list,name,path)}
-function editNative(){tab="settings";render();$("native-text").focus()}
-function renderList(){
-  if(!queue)return
-  const entries=roleEntries();if(!entries.some(x=>x.key===selected))selected=entries[0]?.key??null
-  $("list").replaceChildren()
-  for(const item of entries.filter(x=>x.id.includes($("role-search").value||""))){const b=button(item.id,()=>{selected=item.key;$("app").dataset.open="true";renderList();renderDetail();$("role-title").focus()});b.dataset.role=item.id;b.setAttribute("aria-current",String(item.key===selected));b.append(note(item.r.model||item.r.wrapperModel||item.root));$("list").append(b)}
-  if(!entries.length)$("list").append(note("没有可直接展示的角色；请查看完整原生配置。"))
+function error(e) {
+  const code = /^[A-Z_]+$/.test(e?.code || '') ? e.code : 'REQUEST_FAILED'
+  const message = messages[e?.code] || e?.message || '无法读取本地服务'
+  toast('error', `未完成 · ${code}`, `${message}本页输入已保留。`)
+  return code
 }
-function renderDetail(){
-  if(!queue)return
-  detailSession={text:memory().text}
-  suggestionLists.length=0
-  const box=$("detail");box.replaceChildren();box.append(button("‹ 角色",()=>{$("app").dataset.open="false";$("role-search").focus()},"back"))
-  const item=roleEntries().find(x=>x.key===selected),title=el("h1",item?.id||"原生角色配置");title.id="role-title";title.tabIndex=-1;box.append(title)
-  box.append(note("按字段编辑私有草稿。模型与 variant 可自由手填，目录仅提供补全；移除字段与空值不同。新增或移除字段会格式化所在对象，其他原文保持不变。"))
-  if(item){box.append(note(`原生路径：${JSON.stringify(item.path)}`));fieldRows(box,item.r,item.path)
-    if(item.root==="acpAgents")box.append(note("ACP 内部模型由外部代理决定；requestedVariant 不作为原生配置生成。"))}
-  box.append(button("编辑完整原生配置",editNative),button("查看模型目录",()=>{$("search").value="";renderOptions();openDialog("picker")}))
-  if(!item)box.append(note("原文尚未完成或没有角色；请进入高级原文修正，现有输入不会清空。"))
+function toast(tone, title, body, actions = []) {
+  const node = $('global-toast')
+  setTone(node, tone)
+  $('global-toast-title').textContent = title || ''
+  $('global-toast-body').textContent = body || ''
+  $('global-toast-actions').replaceChildren(...actions.map(([label, fn, variant]) => button(document, label, { variant: variant || 'ghost', className: 'oc-btn-xs', onClick: fn })))
+  node.hidden = false
 }
-function group(title){const g=el("section");g.append(el("h2",title));$("settings-view").append(g);return g}
-function confirmReplace(route,title){
-  if(busy()||["failed","conflict"].includes(queue.state.phase))return
-  showData(title,"将替换插件私有草稿原文；写入开关与守卫设置保留，不发布。未完成的字段输入仍留在本页，可在设置中逐项取消；导出原文不包含这些字段。已开始的保存会先完成，确认之后的新编辑仍保留。",async()=>{
-    if(busy())return
-    actionBusy=true;renderFooter()
-    try{await queue.replace(body=>call("POST",route,body),()=>call("GET","/workbench"));render()}catch(e){error(e)}finally{actionBusy=false;renderFooter()}
+function openDialog(id, returnFocus = document.activeElement) {
+  const dialog = $(id)
+  dialog.returnFocus = returnFocus
+  if (!dialog.open) dialog.showModal()
+}
+function closeDialog(id) {
+  const dialog = $(id)
+  if (dialog.open) dialog.close()
+}
+function showData(title, text, { note = '', confirmLabel = '确认', onConfirm = null } = {}) {
+  $('data-title').textContent = title
+  $('data-text').textContent = text
+  $('data-note').textContent = note
+  const confirm = $('data-confirm')
+  confirm.hidden = !onConfirm
+  confirm.textContent = confirmLabel
+  confirmAction = onConfirm
+  openDialog('data-dialog')
+}
+const exportText = () => showData('原生草稿原文 · 可复制保存', memory().text)
+
+// ---- field editor (typed scalars + generic passthrough) ----
+// The ACP transport wrapper has no variant / requestedVariant / wrapperVariant (OMO schema). The ban
+// applies to the agent's DIRECT fields only: acpAgents.<name>.env.<anything> stays editable.
+const ACP_UNSUPPORTED = ['variant', 'requestedVariant', 'wrapperVariant']
+const isAcpAgentPath = path => Array.isArray(path) && path.length === 2 && path[0] === 'acpAgents'
+const editor = createEditor({
+  drafts: fieldDrafts,
+  readText: () => memory().text,
+  commit: text => queue.editText(text),
+  onChanged: change => changed(change),
+  onInvalid: message => toast('error', '未完成', message),
+  blockedKeys: path => (isAcpAgentPath(path) ? ACP_UNSUPPORTED : []),
+  blockedMessage: name => `不支持 ${name}：ACP 传输包装模型没有 variant / requestedVariant / wrapperVariant 字段；外部进程内部使用的模型不会被推断或改写。`,
+})
+
+function changed({ quiet, focusAdd } = {}) {
+  renderStatus()
+  renderNav()
+  if (quiet) { renderPreviewState(); return }
+  renderPane()
+  renderSettings()
+  if (focusAdd) focusAddInput(focusAdd)
+}
+function stateChanged() {
+  if (!queue) return
+  renderStatus()
+  renderPreviewState()
+}
+function invalidateUndo(message) {
+  if (ui.undo) { ui.undo = null; ui.undoMsg = message }
+}
+function applyRawText(text, message) {
+  invalidateUndo(message)
+  queue.editText(text)
+  applied = false
+  renderAll()
+}
+function renderAll() {
+  renderStatus()
+  // The rail stays truthful even while the settings tab is visible (raw/import/reset change the object list).
+  if (tab !== 'roles') renderNav()
+  switchTab(tab)
+}
+
+// ---- status / badges ----
+function renderStatus() {
+  if (!queue) return
+  const state = queue.state
+  let tone = 'success', text = `已保存 · rev ${state.revision}`
+  if (state.phase === 'conflict') { tone = 'error'; text = `冲突 ${state.error?.code || 'STALE_REVISION'} (本地 rev ${state.revision})` }
+  else if (state.phase === 'failed') { tone = 'error'; text = '保存失败 · 可重试' }
+  else if (state.phase === 'invalid') { tone = 'warning'; text = '输入未完成 · 已保留' }
+  else if (state.phase === 'waiting') { tone = 'warning'; text = `等待自动保存… (rev ${state.revision})` }
+  else if (state.phase === 'saving') { tone = 'info'; text = '正在保存…' }
+  if (fieldDrafts.size) text += ' · 字段输入未完成'
+  if (operationBusy) text = '发布中…'
+  $('draft-status-badge').textContent = text
+  setTone($('draft-status-badge'), tone)
+  const tabBadge = $('settings-badge')
+  const required = preview ? [...new Set(preview.requiredConfirmations || [])] : []
+  if (operation) { tabBadge.textContent = '待查询'; setTone(tabBadge, 'error') }
+  else if (applied) { tabBadge.textContent = '已写入 · 待重载'; setTone(tabBadge, 'success') }
+  else if (preview && preview.blockers?.length) { tabBadge.textContent = preview.blockers[0]; setTone(tabBadge, 'error') }
+  else if (preview && !usablePreview(preview)) { tabBadge.textContent = '快照到期'; setTone(tabBadge, 'error') }
+  else if (preview) {
+    const count = required.filter(key => acknowledgements.has(key)).length
+    tabBadge.textContent = `${count}/${required.length} 确认`
+    setTone(tabBadge, required.length && count === required.length ? 'success' : 'warning')
+  } else { tabBadge.textContent = previewError || '待预览'; setTone(tabBadge, previewError ? 'error' : 'warning') }
+  renderStale()
+}
+function renderStale() {
+  const node = $('stale-banner')
+  const phase = queue.state.phase
+  if (phase !== 'conflict' && phase !== 'failed') { node.hidden = true; return }
+  const conflict = phase === 'conflict'
+  $('stale-title').textContent = conflict ? `草稿保存冲突 (${queue.state.error?.code || 'STALE_REVISION'})` : '保存失败 · 可重试'
+  $('stale-body').textContent = conflict
+    ? '草稿已被其他页面更新；本页输入仍保留。请先导出，再明确选择读取最新。'
+    : '保存未完成；本页输入仍保留。可重试同一请求；如需放弃此请求，请先导出再读取最新草稿。'
+  $('stale-actions').replaceChildren(
+    button(document, '导出本页原文', { variant: 'ghost', className: 'oc-btn-xs', onClick: exportText }),
+    conflict ? null : button(document, '保留当前修改重试', { variant: 'primary', className: 'oc-btn-xs', onClick: () => queue.retry() }),
+    button(document, '采纳最新草稿', { className: 'oc-btn-xs', onClick: acceptLatest }))
+  node.hidden = false
+}
+function acceptLatest() {
+  showData('放弃本页并读取最新', '将丢弃本页未保存的草稿修改，读取服务端最新草稿。未完成的字段输入不会被写入，也不会被清除：它们会保留并标为与当前值冲突，等待你明确处理。', {
+    confirmLabel: '读取最新', onConfirm: async () => {
+      if (queue.state.phase === 'saving') { toast('warning', '正在保存', '请等待当前保存完成后再读取最新。'); return }
+      try {
+        const next = await call('GET', '/workbench')
+        queue.acceptLatest(next)
+        snapshot = next
+        invalidateUndo('已读取最新草稿，先前的列表撤销记录已失效。')
+        applied = false
+        toast('success', `已采纳服务端最新草稿 (rev ${next.revision})`, '本页已按最新草稿重新渲染。')
+        renderAll()
+      } catch (e) { error(e) }
+    },
   })
 }
-function renderSettings(){
-  if(!queue)return
-  $("settings-view").replaceChildren()
-  let g=group("高级原文 · JSON / JSONC")
-  if(fieldDrafts.size){g.append(note("未完成字段仅保留在本页，发布已暂停；修正或明确取消后继续。"));for(const [path,draft]of fieldDrafts){g.append(note(`${path}：${draft.raw}`),button(`取消 ${path}`,()=>{fieldDrafts.delete(path);render()}))}}
-  g.append(note("原文自动保存为私有草稿，不写入全局；未完成的 JSON 也会保存。所有 OMO 字段都在此编辑，发布预览由服务端严格校验。"))
-  const label=el("label","OMO 原生配置原文"),text=el("textarea");text.id="native-text";text.rows=22;text.spellcheck=false;text.value=memory().text
-  text.oninput=()=>{queue.editText(text.value);$("native-error").textContent=queue.state.invalid; text.setAttribute("aria-invalid",String(Boolean(queue.state.invalid)))}
-  text.setAttribute("aria-invalid",String(Boolean(queue.state.invalid)));label.append(text);g.append(label)
-  const hint=note(queue.state.invalid);hint.id="native-error";hint.setAttribute("role","status");g.append(hint)
-  g.append(button("导出草稿原文",exportText),button("导入原生文件文本",()=>{$("import-error").textContent="";openDialog("import-dialog")}))
-  g=group("内置默认与全局导入")
-  g.append(note(`内置默认哈希：${snapshot.defaults.hash}`),note(queue.state.hash===snapshot.defaults.hash?"已保存草稿与此内置默认哈希一致。":"草稿与内置默认不同；不会自动更新或合并。"),button("查看内置默认",()=>showData("内置默认原文",snapshot.defaults.text)),button("重置为内置默认",()=>confirmReplace("/workbench/reset-defaults","重置为内置默认")),button("导入全局为草稿",()=>confirmReplace("/workbench/import-native","导入全局为草稿")))
-  if(snapshot.legacyAvailable)g.append(note("检测到旧版工作台数据，原文件保持不动；不会自动转换或导入。旧版自定义备份不能作为原生配置导入。"))
-  g=group("发布与运行")
-  g.append(check("允许写入全局配置",memory().settings.allowGlobalWrites,v=>queue.editSetting("allowGlobalWrites",v)),check("claudeGuard · 独立守卫设置",memory().settings.claudeGuardEnabled,v=>queue.editSetting("claudeGuardEnabled",v)),note("发布将角色配置写入受管 preset，并切换全局 preset 指向；增量更新所列字段，保留其他全局配置。请核对预览。"),note("守卫等资源另行写入，不与原生文件构成原子整体。写入后待手动重载；SDK 无公开重载接口，运行实例是否采用此目录未确认。"))
-  g=group("诊断")
-  g.append(check("本页诊断元数据 · 30 分钟",logs,v=>{logs=v;clearTimeout(logTimer);if(v)logTimer=setTimeout(()=>{logs=false;renderSettings()},1800000)}),note("默认关闭，仅内存；不记录配置文本、差异值、凭据或原始错误。"),button("导出诊断",()=>showData("诊断元数据",trace.export())))
+function renderHostMode() {
+  const dark = document.documentElement.dataset.ocTheme === 'dark'
+  $('host-mode-badge').textContent = dark ? '深色主题' : '浅色主题'
 }
-function renderFooter(){
-  if(!queue)return
-  const s=queue.state;$("status").textContent=fieldDrafts.size?"字段输入未完成 · 本页保留":operationBusy?"发布中…":({waiting:"等待自动保存…",saving:"正在保存…",invalid:"输入未完成 · 已保留",failed:"保存失败 · 可重试",conflict:"草稿冲突 · 已保留"})[s.phase]||"已自动保存"
-  $("retry").hidden=s.phase!=="failed"
-  $("publish").disabled=fieldDrafts.size>0||queue.dirty()||s.phase!=="saved"||busy()||!snapshot.capabilities.publish
+
+// ---- navigation rail ----
+function entries() {
+  const doc = parsedOrNull()
+  const list = []
+  if (!doc) return list
+  const disabled = Array.isArray(doc.disabled_agents) ? doc.disabled_agents : []
+  for (const role of Object.keys(objectValue(doc.agents) || {})) {
+    const cfg = objectValue(doc.agents[role]) || {}
+    const off = disabled.includes(role)
+    list.push({ kind: 'agent', key: JSON.stringify(['agents', role]), path: ['agents', role], group: 'agents', label: role, sub: cfg.model || '(未设 model)', badge: off ? '已禁用' : (cfg.variant || '未设 variant'), tone: off ? 'warning' : '' })
+  }
+  for (const name of Object.keys(objectValue(doc.acpAgents) || {})) {
+    const cfg = objectValue(doc.acpAgents[name]) || {}
+    list.push({ kind: 'acp', key: JSON.stringify(['acpAgents', name]), path: ['acpAgents', name], group: 'acp', label: name, sub: `wrapper: ${cfg.wrapperModel || '未设'}`, badge: 'ACP', tone: 'info' })
+  }
+  const council = objectValue(doc.council)
+  const presets = objectValue(council?.presets)
+  if (presets) {
+    for (const key of Object.keys(presets)) {
+      const members = Object.keys(objectValue(presets[key]) || {}).length
+      list.push({ kind: 'council', key: JSON.stringify(['council', 'presets', key]), path: ['council', 'presets', key], group: 'council', label: `presets.${key}`, sub: `${members} 个议会成员`, badge: key === council.default_preset ? '默认' : 'Roster', tone: 'primary' })
+    }
+  } else if (council) {
+    list.push({ kind: 'council', key: JSON.stringify(['council']), path: ['council'], group: 'council', label: 'council', sub: '未设置 presets', badge: 'Roster', tone: 'primary' })
+  }
+  return list
 }
-function render(){const roles=tab==="roles";$("roles-view").hidden=!roles;$("settings-view").hidden=roles;$("tab-roles").setAttribute("aria-current",roles?"page":"false");$("tab-settings").setAttribute("aria-current",roles?"false":"page");renderList();renderDetail();renderSettings();renderFooter()}
-const labels={nativeCandidateRoot:"我确认显示的默认配置目录是本次写入目标",defaultManagedHost:"我确认修改的是扩展服务所在主机的文件",workPaused:"我已暂停其他配置修改",overwriteAuthority:"我授权更新受管 preset 与预览所列字段",userConsent:"我同意本次写入，不将写入视为运行态已生效",guardEnable:"我确认启用全局 claudeGuard 守卫"}
-labels.guardChange="我确认独立 claudeGuard 守卫的启用或关闭变更"
-labels.managedPresetWrite="我确认更新受管 preset 并切换全局 preset 指向，保留其他全局配置"
-async function openPreview(){
-  if($("publish").disabled)return
-  previewBusy=true;renderFooter();const pinned=queue.state.saved.text
-  try{
-    preview=await call("POST","/workbench/preview",{revision:queue.state.revision,mode:"publish"});previewText=pinned
-    $("diffs").replaceChildren();$("risk").replaceChildren()
-    for(const c of preview.changes){const row=el("div",undefined,"diff");row.append(el("strong",`${({added:"新增",changed:"修改",deleted:"删除"})[c.kind]||"变更"} · ${JSON.stringify(c.keys)}`),el("pre",JSON.stringify(c.before),"before"),el("pre","→ "+JSON.stringify(c.after),"after"));$("diffs").append(row)}
-    if(!preview.changes.length)$("diffs").append(note("受管配置无差异。"))
-    $("risk").append(note(`写入目标：${preview.writeTarget?.path||"不可用"}`),note(`编译候选哈希：${preview.candidateHash}`),button("查看本次固定原文",()=>showData("本次固定草稿原文 · 发布时编译为受管 preset",previewText)))
-    for(const asset of preview.assets||[])$("risk").append(note(`独立资源：${asset.path} · ${asset.hash}`))
-    for(const blocker of preview.blockers||[])$("risk").append(note(blocker))
-    const acknowledgements=new Set(),required=[...new Set(preview.requiredConfirmations||[])]
-    const update=()=>{$("confirm").disabled=!usablePreview(preview)||!preview.writeTarget||Boolean(preview.blockers?.length)||required.some(k=>!acknowledgements.has(k))||operationBusy||Boolean(operation)}
-    for(const key of required)$("risk").append(check(labels[key]||`我确认服务端风险项：${key}`,false,v=>{if(v)acknowledgements.add(key);else acknowledgements.delete(key);update()}))
-    $("confirm").onclick=()=>publish(acknowledgements);update();openDialog("review")
-  }catch(e){error(e)}finally{previewBusy=false;renderFooter()}
+function renderNav() {
+  const list = entries()
+  if (!list.some(entry => entry.key === selected)) selected = list[0]?.key ?? null
+  const groups = { agents: $('rail-agents'), acp: $('rail-acp'), council: $('rail-council') }
+  for (const node of Object.values(groups)) node.replaceChildren()
+  const scopeSelect = $('mobile-scope-select')
+  scopeSelect.replaceChildren()
+  scopeSelect.lastGroup = null
+  const groupLabels = { agents: '核心角色 (agents)', acp: '外部 ACP (acpAgents)', council: '议会花名册 (council)' }
+  for (const entry of list) {
+    groups[entry.group].append(h(document, 'button', {
+      class: 'oc-rail-item', type: 'button', 'data-key': entry.key, 'aria-current': entry.key === selected ? 'true' : 'false',
+      onclick: () => select(entry.key),
+    },
+      h(document, 'span', { class: 'oc-rail-item-main' }, h(document, 'span', { class: 'oc-rail-item-name', text: entry.label }), h(document, 'span', { class: 'oc-rail-item-sub', text: entry.sub })),
+      badge(document, entry.badge, entry.tone)))
+    if (!scopeSelect.lastGroup || scopeSelect.lastGroup !== entry.group) {
+      scopeSelect.lastGroup = entry.group
+      scopeSelect.append(h(document, 'optgroup', { label: groupLabels[entry.group] }))
+    }
+    scopeSelect.lastChild.append(h(document, 'option', { value: entry.key, selected: entry.key === selected }, `${entry.group === 'agents' ? '角色' : entry.group === 'acp' ? 'ACP' : 'Council'} · ${entry.label} (${entry.sub})`))
+  }
+  scopeSelect.value = selected ?? ''
+  for (const [group, node] of Object.entries(groups)) node.hidden = !list.some(entry => entry.group === group)
 }
-function clearStoredOperation(id){try{const old=JSON.parse(localStorage.getItem(operationStorageKey)||"null");if(old?.operationId===id)localStorage.removeItem(operationStorageKey)}catch{}}
-function handleOperation(result,id){
-  if(operation?.operationId!==id)return
-  if(result?.operationId!==id){banner("返回编号不匹配；发布结果仍未确认",[["查询状态",queryOperation]]);return}
-  if(result.state!=="applied"){operation=result;banner(result.state==="conflict"?"目标发生冲突；不覆盖、不自动重试，请保留恢复编号并核对目标。":"发布结果待确认；不会自动重试",[["查询状态",queryOperation]])}
-  else{operation=null;clearStoredOperation(id);$("reload").hidden=false;banner("所列配置变更已写入 · 待手动重载。独立资源与运行态另行确认。")}
-  renderFooter()
+function select(key, { focus = false } = {}) {
+  if (!key || key === selected) return
+  selected = key
+  if (tab !== 'roles') switchTab('roles')
+  else { renderNav(); renderPane() }
+  if (focus) $('role-title')?.focus?.()
 }
-async function queryOperation(){if(!operation)return;const id=operation.operationId;try{const r=await call("GET",`/workbench/operations/${id}`);handleOperation(r.operation,id)}catch{if(operation?.operationId===id)banner("结果仍未确认；保留恢复编号，不会自动重试发布",[["查询状态",queryOperation]])}}
-async function publish(acknowledgements){
-  if(fieldDrafts.size||$("confirm").disabled||!usablePreview(preview)||operation||operationBusy)return
-  const body={operationId:crypto.randomUUID(),previewId:preview.previewId,revision:preview.revision,diffDigest:preview.diffDigest,targetId:preview.writeTarget.targetId,confirmations:[...acknowledgements]}
-  try{localStorage.setItem(operationStorageKey,JSON.stringify({operationId:body.operationId}))}catch{banner("无法保留发布恢复编号，未发送请求。");return}
-  operation={operationId:body.operationId,state:"pending"};operationBusy=true;$("review").close();renderFooter()
-  try{const r=await call("POST","/workbench/operations",body);handleOperation(r.operation,body.operationId)}catch(e){if(operation?.operationId!==body.operationId)return;if(e.disposition?.operationStarted===false){operation=null;clearStoredOperation(body.operationId);preview=null;banner("本次未提交发布；本页原文仍保留，请重新预览。")}else banner("发布结果未知；不会自动重试",[["查询状态",queryOperation]])}finally{operationBusy=false;renderFooter()}
+
+// ---- editor pane ----
+function beginContext() {
+  const ctx = editor.begin()
+  ctx.listState = ui.listState
+  ctx.undo = ui.undo
+  ctx.undoMsg = ui.undoMsg
+  ctx.setUndo = (undo, message) => { ui.undo = undo; ui.undoMsg = message || ''; ctx.undo = undo; ctx.undoMsg = ui.undoMsg }
+  // Every write from a mounted control is refused once its session was replaced (raw edit, re-render).
+  ctx.isCurrent = () => editor.assertSession(ctx)
+  ctx.commit = text => { if (!ctx.isCurrent()) return false; return editor.commitText(text, ctx) }
+  ctx.known = knownStrings
+  ctx.openRaw = openRawModal
+  return ctx
 }
-const catalogLabels={waiting:"等待模型目录",live:"CLI 目录 · 运行时未验证",available:"CLI 目录 · 运行时未验证",stale:"缓存目录 · 可能过期",ambiguous:"目录来源不明确",forbidden:"目录未授权",unbound:"尚未关联目录",unavailable:"目录暂不可用"}
-function renderOptions(){
-  if(queue)refreshSuggestions()
-  $("cache-status").textContent=catalogLabels[catalog.status]||"目录未验证";$("options").replaceChildren()
-  const query=($("search").value||"").toLowerCase()
-  for(const m of catalog.models||[]){const id=modelId(m);if(!id.toLowerCase().includes(query))continue;$("options").append(button(id,()=>showData("模型目录参考 · 可在角色字段中手填",JSON.stringify({model:id,variants:m.variants||[]},null,2))))}
-  $("refresh").disabled=refreshing
+function mountList(parent, ctx, path, listKey, options) {
+  return mountOrderedList(parent, { listKey, path, ctx, onChanged: changed, onInvalid: message => toast('error', '未完成', message), ...options })
 }
-async function refreshCatalog(refresh=false){
-  const directory=contextDirectory??null,generation=contextEpoch,epoch=++catalogEpoch;refreshing=true;renderOptions()
-  const current=()=>epoch===catalogEpoch&&generation===contextEpoch&&directory===(contextDirectory??null)
-  try{const next=await call("GET",catalogPath(directory,refresh));if(current())catalog=next.catalogContext?.requestedDirectory===directory?next:{models:[],status:"unbound"}}catch{if(current())catalog={models:[],status:"unavailable"}}finally{if(current()){refreshing=false;renderOptions()}}
+const modelOptions = () => catalog.models.map(m => ({ id: modelId(m), provider: m.providerID, badge: 'CLI', tone: 'info' }))
+const variantOptions = modelPath => () => {
+  const model = editor.currentValue(modelPath)
+  const entry = catalog.models.find(m => modelId(m) === model)
+  return (entry?.variants || []).filter(v => typeof v === 'string').map(v => ({ id: v, badge: 'CLI', tone: 'warning' }))
 }
-async function selectContext(directory){
-  directory=typeof directory==="string"&&directory?directory:null;if(directory===(contextDirectory??null))return
-  contextDirectory=directory;const epoch=++contextEpoch,requestEpoch=++catalogEpoch;catalog={models:[],status:directory?"waiting":"unbound"};renderOptions()
-  if(!directory)return
-  const current=()=>epoch===contextEpoch&&requestEpoch===catalogEpoch&&directory===contextDirectory
-  try{const next=await call("POST","/workbench/context",{directory});if(current()){catalog=next.catalogContext?.requestedDirectory===directory?next:{models:[],status:"unbound"};renderOptions()}}catch{if(current()){catalog={models:[],status:"unavailable"};renderOptions()}}
+const inCatalog = id => catalog.models.some(m => modelId(m) === id)
+function describeModel(value) {
+  if (value === undefined || value === '') return { tone: '', text: '未设置 (省略键)' }
+  const long = value.length > 52 ? `完整字面值 (${value.length} 字符): ${value}` : ''
+  if (inCatalog(value)) return { tone: 'info', text: '目录建议 (unverified)', long }
+  return { tone: 'primary', text: '自由文本 · 原样保留', long }
 }
-$("tab-roles").onclick=()=>{tab="roles";render()};$("tab-settings").onclick=()=>{tab="settings";render()}
-$("role-search").oninput=renderList;$("search").oninput=renderOptions;$("refresh").onclick=()=>refreshCatalog(true)
-$("picker-close").onclick=()=>$("picker").close();$("cancel").onclick=()=>$("review").close();$("data-close").onclick=()=>$("data-dialog").close();$("import-close").onclick=()=>$("import-dialog").close()
-$("import-confirm").onclick=()=>{
-  const text=$("import-text").value
-  try{parseNative(text)}catch(e){$("import-error").textContent=e.message;return}
-  showData("导入完整原生原文","只替换本页私有草稿原文，保留独立设置，不发布。未完成字段仍留在本页，可在设置中逐项取消。旧版工作台格式不会转换。",()=>{if(busy()){banner("当前操作尚未完成，请稍后重新确认导入。");return}queue.editText(text);$("import-dialog").close();render()})
+const describeVariant = variants => value => {
+  if (value === undefined) return { tone: '', text: '未设置，沿用默认行为' }
+  if (value === '') return { tone: 'warning', text: '显式空字符串 ""' }
+  const long = value.length > 52 ? `完整字面值 (${value.length} 字符): ${value}` : ''
+  if (variants().some(item => item.id === value)) return { tone: 'warning', text: '目录建议 (unverified)', long }
+  return { tone: 'primary', text: '自由文本 · 原样保留', long }
 }
-$("retry").onclick=async()=>{await queue.retry();render()};$("publish").onclick=openPreview
-window.addEventListener("beforeunload",event=>{if(queue?.dirty()||fieldDrafts.size){event.preventDefault();event.returnValue=""}})
-try{
-  host=connectHost();host.onReady?.(context=>{applyHostReady(context,document.documentElement);selectContext(context.directory)});host.onDirectory?.(selectContext)
-  snapshot=await call("GET","/workbench");queue=createDraftQueue(snapshot,body=>call("PATCH","/workbench/draft",body),stateChanged)
-  try{const old=JSON.parse(localStorage.getItem(operationStorageKey)||"null");if(old&&/^[a-zA-Z0-9_-]+$/.test(old.operationId)){operation=old;banner("上次发布结果待查询",[["查询状态",queryOperation]])}}catch{}
-  render();refreshCatalog();setInterval(()=>refreshCatalog(),15000)
-}catch(e){error(e);$("status").textContent="未连接"}
+function combo(parent, ctx, { id, label, path, allowClear = false, placeholder = '', options, describe, emptyText, popupTitle }) {
+  const mine = ctx
+  let base = editor.currentValue(path)
+  const stale = control => {
+    toast('error', '原字段已改变', '原字段已改变或控件已过期；请重新打开角色后再编辑此字段。')
+    control?.setAttribute?.('aria-invalid', 'true')
+  }
+  const live = control => editor.assertCurrent(mine) || (stale(control), false)
+  const own = detail => detail?.control ?? document.getElementById(id)
+  const apply = (value, { liveTyping, control = own(arguments[1]) } = {}) => {
+    const current = editor.currentValue(path)
+    if (same(current, value) && live()) { base = current; return }
+    if (!same(current, base) || !live(control)) { if (editor.assertSession(mine)) stale(control); return }
+    try {
+      const hadFocus = Boolean(control) && document.activeElement === control
+      if (!editor.commitText(editField(memory().text, path, value), mine)) return
+      base = value
+      changed({ quiet: liveTyping })
+      // A full re-render replaces the input node; keep keyboard focus on the same field.
+      if (!liveTyping && hadFocus) document.getElementById(id)?.focus?.()
+    } catch (e) { toast('error', '未完成', e.message) }
+  }
+  return mountCombobox(parent, {
+    id, label, value: base, allowClear, placeholder, options, describe, emptyText, popupTitle, doc: document,
+    onApply: apply,
+    onClear: detail => {
+      const control = own(detail)
+      if (!same(editor.currentValue(path), base) || !live(control)) { if (editor.assertSession(mine)) stale(control); return }
+      try { if (!editor.commitText(editField(memory().text, path, undefined, { remove: true }), mine)) return; base = undefined; changed({}) } catch (e) { toast('error', '未完成', e.message) }
+    },
+    // The picker lists this field's own candidates (options), never a different catalog.
+    onBrowse: origin => openPicker({ ...origin, options }),
+  })
+}
+function knownStrings(path) {
+  const name = path[path.length - 1]
+  const found = new Set()
+  const walk = node => {
+    if (!node || typeof node !== 'object') return
+    for (const [key, value] of Object.entries(node)) {
+      if (UNSAFE.has(key)) continue
+      if (key === name && Array.isArray(value)) {
+        for (const item of value) if (typeof item === 'string') found.add(item)
+      }
+      if (value && typeof value === 'object') walk(value)
+    }
+  }
+  walk(parsedOrNull())
+  return [...found]
+}
+function setRoleEnabled(ctx, role, enabled) {
+  if (!editor.commitText) return
+  const doc = parsedOrNull()
+  // disabled_agents must be a real array before the switch may rewrite it; anything else is left as-is.
+  if (doc?.disabled_agents !== undefined && !Array.isArray(doc.disabled_agents)) { toast('error', '未完成', '顶层 disabled_agents 不是数组，无法切换角色启用状态；请在“原始 JSONC”中修正。'); return }
+  const list = Array.isArray(doc?.disabled_agents) ? [...doc.disabled_agents] : []
+  if (enabled === !list.includes(role)) return
+  try {
+    if (!editor.commitText(editField(memory().text, ['disabled_agents'], enabled ? list.filter(item => item !== role) : [...list, role]), ctx)) return
+    changed({})
+  } catch (e) { toast('error', '未完成', e.message) }
+}
+function addMember(ctx, presetPath, raw, hint) {
+  const key = raw.trim()
+  if (key === '') return
+  if (UNSAFE.has(key)) { hint.textContent = '不支持此字段名'; return }
+  if (objectValue(editor.currentValue(presetPath))?.[key] !== undefined) { hint.textContent = '成员已存在'; return }
+  try { if (!editor.commitText(editField(memory().text, [...presetPath, key], {}), ctx)) return; changed({}) } catch (e) { hint.textContent = e.message }
+}
+// Agent keys with dedicated controls; everything else is a passthrough key (edited in 高级字段 or raw JSONC).
+const AGENT_EDITED = new Set(['model', 'variant', 'skills', 'mcps', 'temperature', 'maxTokens', 'enabled', 'skills_include_local', 'description', 'prompt', 'orchestratorPrompt', 'skills_add', 'skills_remove'])
+function passthroughCard(parent, keys) {
+  parent.append(h(document, 'div', { class: 'oc-card oc-card-elevated' },
+    h(document, 'div', { class: 'oc-card-head' }, h(document, 'h3', { class: 'oc-card-title', text: `原样保留的附加键 (${keys.length})` }), badge(document, '高级字段可编辑')),
+    h(document, 'div', { class: 'mono oc-small oc-muted', text: `${keys.join(', ')} — 可在下方“高级字段”或“原始 JSONC”中查看完整内容。` })))
+}
+
+function renderPane() {
+  resetCombos()
+  const pane = $('editor-pane')
+  pane.replaceChildren(h(document, 'div', { id: 'catalog-notice', class: 'oc-detail' }))
+  renderCatalogNotice()
+  const list = entries()
+  const entry = list.find(item => item.key === selected) || list[0]
+  if (!entry) {
+    const unparsable = parsedOrNull() === null
+    pane.append(banner(document, unparsable ? 'error' : 'warning',
+      unparsable ? '草稿原文无法解析为 JSON / JSONC' : '未找到编辑对象',
+      unparsable ? '结构化视图不可用，但私有草稿原文完整保留；请在“原始 JSONC”中修正语法后再编辑。' : '草稿中没有可编辑的角色；请在“原始 JSONC”中检查 agents 结构。',
+      button(document, '打开原始 JSONC', { className: 'oc-btn-xs', onClick: openRawModal })))
+    return
+  }
+  const ctx = beginContext()
+  const doc = parsedOrNull()
+  if (entry.kind === 'agent') renderAgent(pane, ctx, entry.path[1], doc)
+  else if (entry.kind === 'acp') renderAcp(pane, ctx, entry.path[1], doc)
+  else renderCouncil(pane, ctx, entry.path.length === 3 ? entry.path[2] : null, doc)
+}
+function renderAgent(pane, ctx, role, doc) {
+  const cfg = objectValue(doc?.agents?.[role])
+  const disabled = Array.isArray(doc?.disabled_agents) && doc.disabled_agents.includes(role)
+  const stateBadge = badge(document, disabled ? '已在 disabled_agents 禁用' : '启用中', disabled ? 'warning' : 'success')
+  const head = h(document, 'div', { class: 'oc-card' },
+    h(document, 'div', { class: 'oc-card-head' }, h(document, 'div', null,
+      h(document, 'h2', { class: 'oc-card-title', id: 'role-title', tabIndex: -1 }, h(document, 'span', { class: 'mono', text: `agents.${role}` }), ' ', stateBadge),
+      h(document, 'p', { class: 'oc-card-desc', text: '模型与推理深度支持自由文本输入与目录建议；应用建议仅回填当前字段，不会重写其他角色。' }))))
+  head.append(h(document, 'button', {
+    class: 'oc-check', type: 'button', role: 'switch', 'aria-checked': String(!disabled), onclick: () => setRoleEnabled(ctx, role, disabled),
+  },
+    h(document, 'span', { class: 'oc-switch-track', 'aria-hidden': 'true' }),
+    h(document, 'span', { class: 'oc-check-text' },
+      h(document, 'span', { class: 'oc-check-label' }, '启用角色 ', h(document, 'code', { class: 'oc-badge', text: role })),
+      h(document, 'span', { class: 'oc-check-desc', text: '关闭后将该角色名加入顶层 disabled_agents 数组，保留原有字段配置。' }))))
+  pane.append(head)
+  if (!cfg) { pane.append(banner(document, 'warning', '角色字段不是对象', `agents.${role} 不是 JSON 对象，请在“原始 JSONC”中检查。`)); return }
+  const modelCard = h(document, 'div', { class: 'oc-card' },
+    h(document, 'div', { class: 'oc-card-head' }, h(document, 'h3', { class: 'oc-card-title', text: '模型与推理深度' }), badge(document, catalogLabel(), 'info')))
+  const columns = h(document, 'div', { class: 'oc-two-col' })
+  const modelPath = ['agents', role, 'model'], variantPath = ['agents', role, 'variant']
+  combo(columns, ctx, { id: `model-input-${role}`, label: '模型标识 (model)', path: modelPath, placeholder: '输入或搜索 provider/model，支持自由文本', options: modelOptions, describe: describeModel, popupTitle: 'CLI 目录 · provenance: unverified' })
+  combo(columns, ctx, { id: `variant-input-${role}`, label: '推理深度 (variant)', path: variantPath, allowClear: true, placeholder: '未设置 (点击选择目录建议或自由输入)', options: variantOptions(modelPath), describe: describeVariant(variantOptions(modelPath)), emptyText: '目录未提供建议', popupTitle: '目录建议 · 仅精确匹配当前 model' })
+  modelCard.append(columns)
+  pane.append(modelCard)
+  mountList(pane, ctx, ['agents', role, 'skills'], `agent:${role}:skills`, { title: '技能列表 (skills)', subtitle: '严格保持数组顺序、重复条目与前导/尾随空格；支持单条、批量预览与单步撤销。', placeholder: '输入技能名或否定规则 (如 !lark-*) 后回车' })
+  mountList(pane, ctx, ['agents', role, 'mcps'], `agent:${role}:mcps`, { title: 'MCP 工具 (mcps)', subtitle: '与 skills 共享一致的有序列表交互与字面值语义。', placeholder: '输入 MCP 名称 (如 gh_grep) 后回车' })
+  const extra = Object.keys(cfg).filter(key => !AGENT_EDITED.has(key))
+  if (extra.length) passthroughCard(pane, extra)
+  const details = h(document, 'details', { class: 'oc-card oc-card-elevated' }, h(document, 'summary', { class: 'oc-summary', text: '高级字段 · 其余可编辑字段与附加键' }))
+  const typed = h(document, 'div', { class: 'oc-detail' })
+  const grid = h(document, 'div', { class: 'oc-two-col' })
+  for (const key of ['temperature', 'maxTokens']) editor.scalar(grid, ['agents', role, key], { label: `${key} (number)`, type: 'number', mono: true, removable: true, hint: cfg[key] === undefined ? '未设置 (省略键)' : '' })
+  for (const key of ['enabled', 'skills_include_local']) editor.scalar(grid, ['agents', role, key], { label: `${key} (boolean)`, type: 'boolean', choices: [['true', 'true (启用)'], ['false', 'false (禁用)']], removable: true, hint: cfg[key] === undefined ? '未设置 (省略键)' : '' })
+  typed.append(grid)
+  const texts = h(document, 'div', { class: 'oc-detail' })
+  for (const key of ['description', 'prompt', 'orchestratorPrompt']) if (Object.hasOwn(cfg, key)) editor.scalar(texts, ['agents', role, key], { label: `${key} (string)`, rows: 4, removable: true })
+  typed.append(texts)
+  for (const key of ['skills_add', 'skills_remove']) mountList(typed, ctx, ['agents', role, key], `agent:${role}:${key}`, { title: `${key} (高级列表)`, subtitle: '与 skills 相同的有序列表语义；按原样保留字面值。', placeholder: `输入 ${key} 条目后回车` })
+  for (const key of extra) {
+    if (UNSAFE.has(key)) continue
+    editor.generic(typed, cfg[key], ['agents', role, key])
+  }
+  editor.addKey(typed, ['agents', role], { label: '在角色下添加字段' })
+  details.append(typed)
+  pane.append(details)
+}
+function renderAcp(pane, ctx, name, doc) {
+  pane.append(banner(document, 'info', '传输包装模型 (wrapperModel) ≠ 外部 ACP 内部模型', `acpAgents.${name}.wrapperModel 仅决定本地代理如何包装调用该 ACP 工具；不会自动推断或改写外部进程内部使用的模型。`))
+  const cfg = objectValue(doc?.acpAgents?.[name])
+  if (!cfg) { pane.append(banner(document, 'warning', 'ACP 字段不是对象', `acpAgents.${name} 不是 JSON 对象，请在“原始 JSONC”中检查。`)); return }
+  const base = ['acpAgents', name]
+  const card = h(document, 'div', { class: 'oc-card' }, h(document, 'div', { class: 'oc-card-head' }, h(document, 'h2', { class: 'oc-card-title mono', id: 'role-title', tabIndex: -1, text: `acpAgents.${name}` }), badge(document, '外部 ACP 代理', 'info')))
+  combo(card, ctx, { id: `acp-wrapper-${name}`, label: '传输包装模型 (wrapperModel · 仅本地调用包装)', path: [...base, 'wrapperModel'], placeholder: '选择或输入 wrapperModel', options: modelOptions, describe: describeModel, popupTitle: 'CLI 目录 · provenance: unverified' })
+  const row = h(document, 'div', { class: 'oc-two-col' })
+  editor.scalar(row, [...base, 'command'], { label: '执行命令 (command)', mono: true, placeholder: '如 claude / agy', removable: true })
+  // OMO 3.0.8 schema enum: ask | allow | reject (openchamber/native-config/schema/omo-3.0.8.json).
+  editor.scalar(row, [...base, 'permissionMode'], { label: '权限模式 (permissionMode)', choices: [['ask', 'ask (每次询问)'], ['allow', 'allow (自动允许)'], ['reject', 'reject (拒绝)']], removable: true })
+  card.append(row)
+  editor.scalar(card, [...base, 'timeoutMs'], { label: '超时 (timeoutMs · 毫秒)', type: 'number', mono: true, removable: true, hint: doc?.acpAgents?.[name]?.timeoutMs === undefined ? '未设置 (省略键)' : '' })
+  pane.append(card)
+  const env = objectValue(cfg.env)
+  const inner = h(document, 'div', { class: 'oc-card oc-card-elevated' })
+  if (env) {
+    inner.append(h(document, 'div', { class: 'oc-card-head' }, h(document, 'h3', { class: 'oc-card-title' }, '内部模型与推理环境变量 (', h(document, 'code', null, 'env'), ')'), badge(document, '作用于外部进程', 'primary')))
+    const grid = h(document, 'div', { class: 'oc-two-col' })
+    for (const key of Object.keys(env)) editor.scalar(grid, [...base, 'env', key], { label: `env.${key}`, mono: true, removable: true })
+    inner.append(grid)
+  } else {
+    inner.append(h(document, 'div', { class: 'oc-card-head' }, h(document, 'h3', { class: 'oc-card-title' }, '环境变量 (', h(document, 'code', null, 'env'), ')'), badge(document, '未设置 · 省略键')),
+      h(document, 'p', { class: 'oc-card-desc', text: '未声明 env；可添加环境变量键。不会从 wrapperModel 推断外部进程内部模型。' }))
+  }
+  editor.addKey(inner, [...base, 'env'], { label: '新环境变量名', buttonLabel: '添加环境变量', placeholder: '新环境变量名' })
+  pane.append(inner)
+  mountList(pane, ctx, [...base, 'args'], `acp:${name}:args`, { title: '启动参数 (args)', subtitle: '保持精确参数顺序与空白语义。', placeholder: '输入 CLI 启动参数 (如 acp) 后回车' })
+  // Every dedicated control is excluded from the passthrough/advanced generic editors, so no field
+  // is drawn twice (duplicate DOM ids). Unsupported direct fields are read-only here, raw only.
+  const ACP_EDITED = ['wrapperModel', 'command', 'permissionMode', 'timeoutMs', 'env', 'args', 'prompt', 'description', 'orchestratorPrompt']
+  const extra = Object.keys(cfg).filter(key => !ACP_EDITED.includes(key) && !ACP_UNSUPPORTED.includes(key))
+  if (extra.length) passthroughCard(pane, extra)
+  const unsupported = ACP_UNSUPPORTED.filter(key => Object.hasOwn(cfg, key))
+  if (unsupported.length) {
+    pane.append(banner(document, 'warning', '不支持直接编辑的 ACP 字段', `${unsupported.map(key => `acpAgents.${name}.${key}`).join('、')} 已存在于原文：ACP 传输包装模型没有 variant / requestedVariant / wrapperVariant，此页面不提供专用或通用编辑控件，字段在原文中原样保留（发布时按原样提交）。`,
+      button(document, '打开原始 JSONC', { className: 'oc-btn-xs', onClick: openRawModal })))
+  }
+  const details = h(document, 'details', { class: 'oc-card oc-card-elevated' }, h(document, 'summary', { class: 'oc-summary', text: '高级字段 · 其余可编辑字段与附加键' }))
+  const body = h(document, 'div', { class: 'oc-detail' })
+  for (const key of ['prompt', 'description', 'orchestratorPrompt']) if (Object.hasOwn(cfg, key)) editor.scalar(body, [...base, key], { label: `${key} (string)`, rows: 4, removable: true })
+  for (const key of extra) { if (UNSAFE.has(key)) continue; editor.generic(body, cfg[key], [...base, key]) }
+  editor.addKey(body, base, { label: '在 ACP 代理下添加字段' })
+  details.append(body)
+  pane.append(details)
+}
+function renderCouncil(pane, ctx, presetKey, doc) {
+  pane.append(banner(document, 'info', `Council 花名册整表管理 (council.presets.${presetKey ?? '—'})`, '发布时服务端会整体同步此花名册；从此处移除的成员将在发布预览的 Council 作用域下显式标出。'))
+  const council = objectValue(doc?.council)
+  const presets = objectValue(council?.presets)
+  const preset = presetKey ? objectValue(presets?.[presetKey]) : null
+  if (!council) { pane.append(banner(document, 'warning', '缺少 council', '草稿中没有 council 对象；可在“原始 JSONC”中添加。')); return }
+  const settingsCard = h(document, 'div', { class: 'oc-card' }, h(document, 'div', { class: 'oc-card-head' }, h(document, 'h3', { class: 'oc-card-title', text: 'Council 设置' })))
+  editor.scalar(settingsCard, ['council', 'default_preset'], { label: '默认花名册键 (default_preset)', mono: true, removable: true, hint: '发布时该键指向受管 preset 使用的花名册。' })
+  pane.append(settingsCard)
+  if (!preset) { pane.append(banner(document, 'warning', '未找到花名册', `council.presets.${presetKey ?? ''} 不存在。`)); return }
+  const members = Object.keys(preset)
+  const head = h(document, 'div', { class: 'oc-card' }, h(document, 'div', { class: 'oc-card-head' }, h(document, 'h2', { class: 'oc-card-title mono', id: 'role-title', tabIndex: -1, text: `council.presets.${presetKey}` }), badge(document, `${members.length} 名成员`)))
+  const input = h(document, 'input', { class: 'oc-input mono', type: 'text', placeholder: '输入新议会成员键名 (如 claude-opus-5-5)', 'aria-label': '新议会成员键名', autocomplete: 'off', spellcheck: 'false' })
+  const hint = h(document, 'div', { class: 'oc-field-hint', role: 'status' })
+  input.addEventListener('keydown', event => { if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); addMember(ctx, ['council', 'presets', presetKey], input.value, hint) } })
+  head.append(h(document, 'div', { class: 'oc-list-add-row' }, input, button(document, '添加成员', { variant: 'primary', onClick: () => addMember(ctx, ['council', 'presets', presetKey], input.value, hint) })), hint)
+  pane.append(head)
+  for (const key of members) {
+    const member = objectValue(preset[key]) || {}
+    const memberCard = h(document, 'div', { class: 'oc-card' },
+      h(document, 'div', { class: 'oc-card-head' },
+        h(document, 'h3', { class: 'oc-card-title mono', text: key }),
+        button(document, '从花名册移除', { variant: 'danger', className: 'oc-btn-xs', onClick: () => {
+          try { if (!editor.commitText(editField(memory().text, ['council', 'presets', presetKey, key], undefined, { remove: true }), ctx)) return; changed({}) } catch (e) { toast('error', '未完成', e.message) }
+        } })))
+    const columns = h(document, 'div', { class: 'oc-two-col' })
+    const modelPath = ['council', 'presets', presetKey, key, 'model']
+    combo(columns, ctx, { id: `council-model-${key}`, label: '成员模型 (model)', path: modelPath, placeholder: '输入或选择模型', options: modelOptions, describe: describeModel, popupTitle: 'CLI 目录 · provenance: unverified' })
+    combo(columns, ctx, { id: `council-variant-${key}`, label: '推理深度 (variant)', path: ['council', 'presets', presetKey, key, 'variant'], allowClear: true, placeholder: '未设置', options: variantOptions(modelPath), describe: describeVariant(variantOptions(modelPath)), emptyText: '目录未提供建议', popupTitle: '目录建议 · 仅精确匹配当前 model' })
+    memberCard.append(columns)
+    pane.append(memberCard)
+    const extra = Object.keys(member).filter(k => !['model', 'variant'].includes(k))
+    if (extra.length) passthroughCard(memberCard, extra)
+    const details = h(document, 'details', { class: 'oc-card oc-card-elevated' }, h(document, 'summary', { class: 'oc-summary', text: '高级字段 · 其余可编辑字段与附加键' }))
+    const body = h(document, 'div', { class: 'oc-detail' })
+    for (const k of extra) { if (UNSAFE.has(k)) continue; editor.generic(body, member[k], ['council', 'presets', presetKey, key, k]) }
+    editor.addKey(body, ['council', 'presets', presetKey, key], { label: '在成员下添加字段' })
+    details.append(body)
+    pane.append(details)
+  }
+}
+
+// ---- catalog (model directory) ----
+function catalogLabel() { return catalogLabels[catalog.status] || '目录状态未知' }
+function catalogDescription() {
+  const codes = (catalog.diagnostics || []).filter(code => /^(models|variants):[a-z-]+$/.test(code)).map(code => code.replace(/^(models|variants):([a-z-]+)$/, (_, phase, code2) => `${phase}：${diagnosticLabels[code2] || code2}`))
+  return codes.join(' · ')
+}
+function renderCatalogNotice() {
+  const node = $('catalog-notice')
+  if (!node) return
+  node.replaceChildren()
+  const variantCodes = (catalog.diagnostics || []).filter(code => /^variants:(location-mismatch|timeout)$/.test(code))
+  if (!variantCodes.length) return
+  node.append(banner(document, 'warning', '部分 CLI 目录探测失败（Models 已加载，Variants 探测异常）',
+    `模型建议仍可用 (provenance: unverified)。${variantCodes.map(code => code.endsWith('location-mismatch') ? 'variants:location-mismatch（来源目录失配）：成功返回的结果目录与请求目录不一致。' : 'variants:timeout（超时）：探测超过 18s 时限。').join(' ')} 仅显示有限脱敏诊断。`,
+    button(document, '查看原始诊断', { className: 'oc-btn-xs', onClick: openDiagModal })))
+}
+function fromCatalog(next) {
+  return { models: Array.isArray(next.models) ? next.models : [], status: next.status || 'unavailable', diagnostics: Array.isArray(next.diagnostics) ? next.diagnostics : [], provenance: next.provenance, fetchedAt: next.fetchedAt, cache: next.cache, error: next.error || null }
+}
+function renderCatalogUi() {
+  $('cache-status').textContent = `${catalogLabel()}${catalogDescription() ? ` · ${catalogDescription()}` : ''}${refreshing ? ' · 刷新中…' : ''}`
+  refreshCombos()
+  renderCatalogNotice()
+  const head = $('editor-pane')?.querySelector?.('.oc-card-head .oc-badge[data-tone="info"]')
+  if (head) head.textContent = catalogLabel()
+  // An open picker follows every catalog/context update (refresh, failed/empty result, directory
+  // change): its list is rebuilt from the current candidates, keeping the search text.
+  if ($('picker')?.open && pickerOrigin) renderOptions()
+}
+async function refreshCatalog(refresh = false) {
+  const directory = contextDirectory ?? null
+  const generation = contextEpoch
+  const epoch = ++catalogEpoch
+  // The in-flight refresh is OWNED by this request { epoch, generation }. A context switch drops an
+  // owner from an older scope (selectContext), and a completion only clears its own epoch, so a
+  // late response for directory A can neither keep directory B blocked nor clear B's newer refresh.
+  refreshing = { epoch, generation, directory }
+  renderCatalogUi()
+  try {
+    const next = await call('GET', catalogPath(directory, refresh))
+    if (epoch !== catalogEpoch || generation !== contextEpoch) return
+    catalogRaw = next
+    catalog = next.catalogContext?.requestedDirectory === directory ? fromCatalog(next) : { models: [], status: 'unbound', diagnostics: [] }
+  } catch (e) {
+    if (epoch !== catalogEpoch || generation !== contextEpoch) return
+    catalog = { models: [], status: 'unavailable', diagnostics: [] }
+    catalogRaw = { error: e.code || 'unavailable' }
+  } finally {
+    // Only the request that still owns the state clears it: an older request's finally never
+    // clears a newer in-flight refresh of the current scope.
+    if (epoch === catalogEpoch && generation === contextEpoch && refreshing?.epoch === epoch) { refreshing = null; renderCatalogUi() }
+  }
+}
+const absoluteDirectory = directory => directory.startsWith('/') || /^[A-Za-z]:[\\/]/.test(directory) || /^\\\\/.test(directory)
+async function selectContext(directory, { notify = false } = {}) {
+  if (typeof directory !== 'string' || directory.trim() === '') directory = null
+  // The service only accepts absolute directory paths (service/main.mjs: POST /workbench/context).
+  if (directory !== null && !absoluteDirectory(directory)) {
+    if (notify) toast('error', '目录未应用', '请输入绝对路径目录（如 /home/user/project）；服务端只接受绝对路径，当前作用域保持不变。')
+    $('ctx-dir-input').value = contextDirectory ?? ''
+    return 'invalid'
+  }
+  $('ctx-dir-input').value = directory ?? ''
+  if (directory === contextDirectory) {
+    if (notify) toast('info', '目录未变化', `仍按 ${directory || '未绑定目录'} 作用域探测。`)
+    return 'unchanged'
+  }
+  contextDirectory = directory
+  const generation = ++contextEpoch
+  catalogEpoch += 1
+  // A refresh that belongs to the PREVIOUS scope no longer owns the "refreshing" state: its late
+  // completion is ignored by the epoch / generation checks in refreshCatalog and must not keep the
+  // new scope blocked (candidates unapplicable, automatic refresh stalled). A refresh that already
+  // belongs to the new generation, if any, is left untouched.
+  if (refreshing && refreshing.generation !== contextEpoch) refreshing = null
+  catalog = { models: [], status: directory ? 'waiting' : 'unbound', diagnostics: [] }
+  renderCatalogUi()
+  if (directory === null) {
+    // The API cannot clear a binding: an empty scope only stops this page from requesting suggestions.
+    catalogRaw = null
+    renderCatalogUi()
+    return 'applied'
+  }
+  try {
+    const next = await call('POST', '/workbench/context', { directory })
+    if (generation !== contextEpoch) return 'applied'
+    if (next.catalogContext?.requestedDirectory !== directory) catalog = { models: [], status: 'unbound', diagnostics: [] }
+    else { catalogRaw = next; catalog = fromCatalog(next) }
+  } catch (e) {
+    if (generation !== contextEpoch) return 'applied'
+    catalog = { models: [], status: 'unavailable', diagnostics: [] }
+    catalogRaw = { error: e.code || 'unavailable' }
+  }
+  renderCatalogUi()
+  return 'applied'
+}
+
+// ---- picker (browse the full candidate list of the field that opened it) ----
+// Rendering, keyboard navigation and apply all read ONE filtered array (`pickerList`), and the
+// candidates are the opening combobox's own options: model / wrapperModel list model ids,
+// variant lists only the exact-matching string variants. A variant can never receive a model id.
+let pickerList = []
+function pickerCandidates() {
+  const source = pickerOrigin?.options
+  if (typeof source !== 'function') return []
+  return source().filter(item => item && typeof item.id === 'string').map(item => ({ id: item.id, provider: item.provider, note: item.note }))
+}
+// Focus return for cancel / top-right close / Escape and for apply: the SAME combobox's visible
+// input that opened the picker (its toggle only when the input can no longer take focus). Never the
+// "浏览完整目录" button: it lives inside the popup, which is already closed (hidden) when the dialog
+// opens, so focusing it is a no-op that would leave focus on <body>.
+function pickerFocusTarget(origin = pickerOrigin) {
+  const usable = node => Boolean(node) && node.isConnected !== false && !node.disabled
+  if (usable(origin?.control)) return origin.control
+  if (usable(origin?.toggle)) return origin.toggle
+  return origin?.control || origin?.toggle || document.activeElement
+}
+function openPicker(origin) {
+  pickerOrigin = origin
+  const picker = $('picker')
+  $('search').value = ''
+  pickerActive = -1
+  renderOptions()
+  // Closing the dialog (cancel button, close button, Escape) returns focus to the originating input.
+  openDialog('picker', pickerFocusTarget(origin))
+  $('search').focus?.()
+}
+// The context and catalog generations the rendered list was built from. An apply is accepted only
+// while both are still current and the item is part of the rendered list (A's candidates never
+// reach B's field).
+let pickerGeneration = null
+function renderOptions() {
+  const box = $('options')
+  box.replaceChildren()
+  pickerGeneration = { context: contextEpoch, catalog: catalogEpoch }
+  const query = $('search').value.trim().toLowerCase()
+  const all = pickerCandidates()
+  pickerList = all.filter(item => `${item.id} ${item.provider || ''} ${item.note || ''}`.toLowerCase().includes(query))
+  $('cache-status').textContent = `${catalogLabel()}${catalogDescription() ? ` · ${catalogDescription()}` : ''}${refreshing ? ' · 刷新中…' : ''}`
+  if (!pickerList.length) {
+    box.append(h(document, 'div', { class: 'oc-popup-empty', text: all.length ? '无匹配建议。' : '目录未提供建议；关闭后可直接输入自由文本。' }))
+    pickerActive = -1
+    $('search').removeAttribute('aria-activedescendant')
+    return
+  }
+  if (pickerActive >= pickerList.length) pickerActive = pickerList.length - 1
+  pickerList.forEach((item, index) => box.append(h(document, 'button', {
+    class: 'oc-option', type: 'button', role: 'option', id: `picker-opt-${index}`, 'data-active': index === pickerActive ? 'true' : 'false', 'aria-selected': 'false',
+    onclick: () => applyPicker(item),
+  },
+    h(document, 'span', { class: 'oc-option-main' }, h(document, 'span', { class: 'oc-option-id', text: item.id }), item.note ? h(document, 'span', { class: 'oc-option-meta', text: item.note }) : null),
+    badge(document, item.provider || 'CLI', 'info'))))
+  if (pickerActive >= 0) $('search').setAttribute('aria-activedescendant', `picker-opt-${pickerActive}`)
+  else $('search').removeAttribute('aria-activedescendant')
+}
+function applyPicker(item) {
+  const origin = pickerOrigin
+  // Re-validate the source at apply time: the list must still be the current candidate generation.
+  const current = pickerGeneration && pickerGeneration.context === contextEpoch && pickerGeneration.catalog === catalogEpoch
+  if (!current || refreshing || !pickerList.includes(item)) {
+    toast('warning', '候选已更新', refreshing ? '目录建议正在刷新，请从更新后的列表重新选择；未写入任何字段。' : '目录或作用域已变化，请从更新后的列表重新选择；未写入任何字段。')
+    pickerActive = -1
+    renderOptions()
+    return
+  }
+  const target = pickerFocusTarget(origin)
+  if (target) $('picker').returnFocus = target
+  closeDialog('picker')
+  origin?.apply?.(item)
+}
+function closePicker() { closeDialog('picker') }
+
+// ---- settings / preview ----
+function blockers() {
+  const list = []
+  if (!snapshot?.writeTarget) list.push('UNSAFE_OR_UNAVAILABLE_TARGET')
+  for (const code of snapshot?.blockers || []) list.push(code)
+  if (previewError) list.push(previewError)
+  if (preview && !usablePreview(preview)) list.push('STALE_PREVIEW')
+  for (const code of preview?.blockers || []) list.push(code)
+  if (operation || operationBusy) list.push('OPERATION_PENDING')
+  if (!memory().settings.allowGlobalWrites) list.push('READ_ONLY')
+  if (fieldDrafts.size) list.push('FIELD_DRAFTS')
+  if (preview && !previewTarget()) list.push('TARGET_MISMATCH')
+  return [...new Set(list)]
+}
+function canGenerate() {
+  return Boolean(queue) && !busy() && !fieldDrafts.size && !queue.dirty() && queue.state.phase === 'saved' && Boolean(snapshot?.writeTarget)
+}
+// The target a preview was compiled for. ONE value feeds both the facts shown in the review area
+// and the targetId sent with the publish request (the service validates that id), so what is shown
+// is exactly what is sent. `target` carries the full facts (path, relative, targetId, rootId);
+// `writeTarget` is the bound write target. If they disagree nothing is sent.
+function previewTarget() {
+  if (!preview) return null
+  const full = preview.target, bound = preview.writeTarget
+  const fullId = typeof full?.targetId === 'string' ? full.targetId : null
+  const boundId = typeof bound?.targetId === 'string' ? bound.targetId : null
+  if (fullId && boundId && fullId !== boundId) return null
+  const targetId = fullId || boundId
+  if (!targetId) return null
+  return { targetId, path: bound?.path ?? full?.path ?? '', relative: full?.relative ?? '', rootId: full?.rootId ?? '' }
+}
+function renderPreviewTarget() {
+  const box = $('preview-target')
+  const target = previewTarget()
+  if (!preview || !target) { box.hidden = true; return }
+  box.hidden = false
+  const mode = $('preview-target-mode')
+  mode.textContent = /\.jsonc$/i.test(target.path) ? 'JSONC 优先写入' : 'JSON 目标'
+  setTone(mode, 'info')
+  $('preview-target-path').textContent = target.path || '（服务端未返回路径）'
+  const facts = $('preview-target-facts')
+  facts.replaceChildren(h(document, 'span', { text: `targetId: ${target.targetId}${target.rootId ? ` · rootId: ${target.rootId}` : ''}${target.relative ? ` · 相对路径: ${target.relative}` : ''} ` }))
+  const initial = snapshot?.writeTarget
+  if (initial?.targetId && (initial.targetId !== target.targetId || (initial.path && target.path && initial.path !== target.path))) {
+    facts.append(badge(document, '与初始快照目标不同', 'warning'))
+    mode.textContent = '与初始快照不同'
+    setTone(mode, 'warning')
+  } else facts.append(badge(document, '与初始快照目标一致', ''))
+}
+// Target facts and switch states always mirror the server state, even while the settings tab is hidden.
+function renderTargetAndSwitches() {
+  if (!queue) return
+  const settings = memory().settings
+  const target = snapshot?.writeTarget || null
+  $('settings-target-id').textContent = `targetId: ${target?.targetId ?? '—'}`
+  setTone($('settings-target-id'), target ? 'info' : 'warning')
+  $('settings-target-mode').textContent = target ? (/\.jsonc$/i.test(target.path) ? 'JSONC 优先写入' : 'JSON 目标') : '未绑定目标'
+  $('settings-target-path').textContent = target?.path ?? '目标不可用或不安全，不能发布。'
+  $('toggle-allow-writes').setAttribute('aria-checked', String(Boolean(settings.allowGlobalWrites)))
+  $('toggle-claude-guard').setAttribute('aria-checked', String(Boolean(settings.claudeGuardEnabled)))
+}
+function renderSettings() {
+  if (!queue) return
+  renderTargetAndSwitches()
+  renderPreviewAll()
+  renderPendingDrafts()
+}
+function renderPreviewAll() {
+  const stateBadge = $('preview-state-badge')
+  if (!preview) {
+    stateBadge.textContent = previewError || '尚未生成'
+    setTone(stateBadge, previewError ? 'error' : 'warning')
+    $('preview-snapshot-notice').hidden = true
+    $('preview-target').hidden = true
+    $('preview-diff-container').replaceChildren(h(document, 'div', { class: 'oc-diff-empty', text: previewError ? '预览未生成；请处理阻断项后重试。' : '尚未生成发布预览。' }))
+    $('raw-changes-pre').textContent = '—'
+    renderedPreviewId = null
+  } else {
+    const usable = usablePreview(preview)
+    stateBadge.textContent = usable ? `固定修订 ${preview.revision}` : '快照已到期'
+    setTone(stateBadge, usable ? 'success' : 'error')
+    $('preview-snapshot-notice').hidden = false
+    $('preview-meta-ids').textContent = `previewId: ${preview.previewId} · rev ${preview.revision} · diffDigest: ${preview.diffDigest}`
+    if (renderedPreviewId !== preview.previewId) {
+      renderChangeReview($('preview-diff-container'), preview.changes, document)
+      $('raw-changes-pre').textContent = JSON.stringify(preview.changes ?? [], null, 2)
+      renderedPreviewId = preview.previewId
+    }
+    renderPreviewTarget()
+  }
+  const list = $('prompt-resource-list')
+  list.replaceChildren()
+  if (!preview) list.append(h(document, 'div', { text: '尚未生成发布预览。' }))
+  else if (!preview.assets?.length) list.append(h(document, 'div', { text: '无独立提示词资源变更。' }))
+  for (const asset of preview?.assets || []) {
+    const state = asset.beforeHash === null ? '缺失待补齐' : asset.beforeHash === asset.hash ? '已存在一致' : '状态以服务端预览为准'
+    list.append(h(document, 'div', { class: 'oc-row' }, h(document, 'span', { class: 'mono oc-small', text: asset.path }), badge(document, state, asset.beforeHash === null ? 'warning' : asset.beforeHash === asset.hash ? 'success' : 'info'), h(document, 'span', { class: 'oc-small oc-muted', text: asset.hash })))
+  }
+  renderPreviewState()
+}
+function renderPreviewState() {
+  if (!queue) return
+  const stateText = $('preview-state-text')
+  if (!preview) stateText.hidden = true
+  else {
+    const usable = usablePreview(preview)
+    const diverged = memory().text !== previewText || queue.state.revision !== preview.revision || queue.dirty()
+    stateText.hidden = false
+    stateText.textContent = !usable ? '快照已到期，请重新生成预览；旧操作只能查询结果。' : diverged ? `当前草稿与固定修订 ${preview.revision} 不同；本次仍发布固定快照，后续私有编辑保留。` : '固定快照 · 写入后需手动重载。'
+    setTone(stateText, !usable ? 'error' : diverged ? 'warning' : '')
+  }
+  const blocked = blockers()
+  const bannerNode = $('preview-blocker-banner')
+  if (!blocked.length) bannerNode.hidden = true
+  else {
+    const [code, action] = blocked.includes('READ_ONLY') ? ['READ_ONLY', 'READ_ONLY'] : [blocked[0], blocked[0]]
+    const text = blockerText[code] || [`发布阻断：${code}`, messages[code] ? `${messages[code]}本页输入已保留。` : '请处理服务端返回的阻断项后重新预览。', null]
+    $('preview-blocker-title').textContent = blocked.map(item => item === 'FIELD_DRAFTS' ? '未完成字段输入' : item).join(' · ')
+    $('preview-blocker-body').textContent = `${text[0]} ${text[1]}`
+    $('preview-blocker-actions').replaceChildren(...(text[2] ? [button(document, text[2], { variant: 'primary', className: 'oc-btn-xs', onClick: text[3] })] : blocked.includes('FIELD_DRAFTS') ? [button(document, '查看未完成输入', { className: 'oc-btn-xs', onClick: () => $('pending-drafts-list').scrollIntoView?.() })] : []))
+    bannerNode.hidden = false
+  }
+  renderConfirmations()
+  $('preview-generate-btn').disabled = !canGenerate()
+  renderStatus()
+}
+function renderConfirmations() {
+  const box = $('confirmations-list')
+  box.replaceChildren()
+  const required = preview ? [...new Set(preview.requiredConfirmations || [])] : []
+  const blocked = blockers().length > 0
+  const usable = preview ? usablePreview(preview) : false
+  for (const key of required) {
+    box.append(h(document, 'button', {
+      class: 'oc-check', type: 'button', role: 'checkbox', 'aria-checked': String(acknowledgements.has(key)), disabled: blocked || !usable, 'data-key': key,
+      onclick: () => {
+        if (blocked || !usable) return
+        if (acknowledgements.has(key)) acknowledgements.delete(key); else acknowledgements.add(key)
+        renderConfirmations()
+        renderStatus()
+      },
+    },
+      h(document, 'span', { class: 'oc-check-box', 'aria-hidden': 'true' }, '✓'),
+      h(document, 'span', { class: 'oc-check-text' }, h(document, 'span', { class: 'oc-check-label' }, `${labels[key] || `我确认服务端风险项：${key}`} `, h(document, 'code', { class: 'oc-badge', text: key })))))
+  }
+  if (!required.length) box.append(h(document, 'div', { class: 'oc-field-hint', text: preview ? '服务端未要求额外确认项。' : '尚未生成发布预览。' }))
+  const count = required.filter(key => acknowledgements.has(key)).length
+  $('confirm-progress-badge').textContent = `已确认 ${count} / ${required.length}`
+  setTone($('confirm-progress-badge'), required.length && count === required.length && !blocked ? 'success' : '')
+  $('publish-exec-btn').disabled = !(preview && usable && !blocked && count === required.length && !busy())
+  $('publish-hint-text').textContent = !preview ? (previewError ? `预览未生成：${previewError}` : '尚未生成发布预览')
+    : !usable ? '快照已到期，请重新生成预览'
+      : blockers().length ? `存在阻断项 (${blockers().join(', ')})，无法发布`
+        : count < required.length ? `请逐项勾选全部 ${required.length} 条服务端确认项后启用发布`
+          : '全部确认项已勾选；发布固定快照，写入后需手动重载。'
+}
+function renderPendingDrafts() {
+  const box = $('pending-drafts-list')
+  box.replaceChildren()
+  box.hidden = fieldDrafts.size === 0
+  if (!fieldDrafts.size) return
+  box.append(h(document, 'div', { class: 'oc-banner-title', text: '未完成的字段输入（未写入草稿）' }))
+  for (const [key, draft] of fieldDrafts) {
+    // A draft whose original base no longer matches the live value is a conflict: it is kept, never
+    // rebound, and the user must either cancel it or explicitly re-adopt it against the current value.
+    // When the current raw text cannot be parsed, the live value is unknown: the draft (raw text and
+    // original base) is still listed and can always be cancelled, but re-adoption waits until the
+    // raw text is repaired — a parse failure is never treated as an absent field.
+    const state = editor.draftState(key)
+    const unparseable = state === 'unparseable'
+    const conflicting = state === 'conflict'
+    const row = h(document, 'div', { class: 'oc-row', 'data-draft': key, 'data-conflict': unparseable ? 'unparseable' : conflicting ? 'true' : 'false' },
+      h(document, 'code', { class: 'mono oc-small', text: `${JSON.parse(key).join('.')} = ${JSON.stringify(draft.raw)}` }),
+      h(document, 'span', { class: 'oc-field-hint', text: unparseable ? '当前草稿原文无法解析为 JSON / JSONC：未完成输入与它的原始基准已保留；修正原文前不能重新采用，可随时取消。' : conflicting ? '原字段已改变：未完成输入不会覆盖当前值，请明确取消或以当前值重新采用。' : draft.message || '输入未完成 · 已保留' }),
+      h(document, 'span', { class: 'oc-spacer' }))
+    if (unparseable) row.append(button(document, '打开原始 JSONC', { variant: 'ghost', className: 'oc-btn-xs', onClick: openRawModal }))
+    if (conflicting) row.append(button(document, '以当前值重新采用', { variant: 'ghost', className: 'oc-btn-xs', onClick: () => { editor.rebaseDraft(key); renderPane(); renderSettings(); renderStatus() } }))
+    row.append(button(document, '取消未完成输入', { variant: 'ghost', className: 'oc-btn-xs', onClick: () => { fieldDrafts.delete(key); renderPane(); renderSettings(); renderStatus() } }))
+    box.append(row)
+  }
+}
+async function openPreview() {
+  if (!canGenerate()) return
+  // Capture the revision and the text/hash actually saved at it BEFORE the request: the preview is
+  // compiled from exactly that text, even when a later edit (N+1) is saved while the response is
+  // still on its way. The pinned text shown as "本次固定原文" therefore always is revision N.
+  const revision = queue.state.revision
+  const savedText = queue.state.saved.text
+  const savedHash = queue.state.hash
+  previewBusy = true
+  applied = false
+  renderPreviewState()
+  const stale = reason => {
+    previewError = 'STALE_PREVIEW'
+    preview = null
+    acknowledgements.clear()
+    toast('warning', '预览未采用', `${reason}请重新生成预览；本页输入已保留。`)
+  }
+  try {
+    const next = await call('POST', '/workbench/preview', { revision, mode: 'publish' })
+    if (next.revision !== revision) stale(`服务端预览返回的修订（${next.revision}）与请求的固定修订（${revision}）不一致。`)
+    // sourceHash is the server hash of the compiled text; it must equal the saved draft hash of N.
+    else if (typeof next.sourceHash === 'string' && savedHash && next.sourceHash !== savedHash) stale('服务端预览编译的原文与固定修订的已保存原文不一致。')
+    else {
+      if (preview?.previewId !== next.previewId) acknowledgements.clear()
+      preview = next
+      previewText = savedText
+      previewError = ''
+    }
+  } catch (e) {
+    previewError = error(e)
+    preview = null
+    acknowledgements.clear()
+  } finally {
+    previewBusy = false
+  }
+  renderSettings()
+  renderStatus()
+}
+// ---- pending operation handle (one shared localStorage record) ----
+// Stored forms: the current bare operation id, or the legacy JSON.stringify({ operationId }) written by
+// the previous panel version. The service only knows ids matching [A-Za-z0-9_-]{8,128}
+// (native-workbench.mjs:11; GET route in service/main.mjs:40), so anything else is reported, never queried.
+const OPERATION_ID = /^[A-Za-z0-9_-]{8,128}$/
+function parseStoredOperation(text) {
+  if (typeof text !== 'string') return null
+  const trimmed = text.trim()
+  if (OPERATION_ID.test(trimmed)) return trimmed
+  try {
+    const parsed = JSON.parse(trimmed)
+    const id = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed.operationId : null
+    return typeof id === 'string' && OPERATION_ID.test(id) ? id : null
+  } catch { return null }
+}
+function readStoredOperation() { try { return localStorage.getItem(operationStorageKey) } catch { return null } }
+// Remove the shared record only while it still holds THIS id: a late result for an older operation
+// must never delete a newer id that another page (or a later publish) stored meanwhile.
+function clearStoredOperation(id) {
+  try { if (parseStoredOperation(readStoredOperation()) === id) localStorage.removeItem(operationStorageKey) } catch {}
+}
+function handleOperation(result, id) {
+  if (operation?.operationId !== id) return
+  if (result?.operationId !== id) { toast('error', '返回编号不匹配', '发布结果仍未确认；保留恢复编号。', [['查询状态', queryOperation, 'primary']]); return }
+  if (result.state !== 'applied') {
+    operation = result
+    toast('warning', result.state === 'conflict' ? '目标发生冲突' : '发布结果待确认', `${result.state === 'conflict' ? '不覆盖、不自动重试，' : '不会自动重试，'}请保留恢复编号 ${id} 并核对目标。`, [['查询状态', queryOperation, 'primary']])
+    return
+  }
+  operation = null
+  clearStoredOperation(id)
+  applied = true
+  toast('success', '所列配置变更已写入 · 待手动重载', '独立资源与运行态另行确认。')
+}
+async function queryOperation() {
+  const id = operation?.operationId
+  if (!id) return
+  try {
+    const result = await call('GET', `/workbench/operations/${id}`)
+    handleOperation(result.operation, id)
+  } catch (e) {
+    toast('warning', '结果仍未确认', '保留恢复编号，不会自动重试发布。', [['查询状态', queryOperation, 'primary']])
+  }
+  renderStatus()
+  renderPreviewState()
+}
+async function publish() {
+  if (!preview || !usablePreview(preview) || operation || operationBusy) return
+  const required = [...new Set(preview.requiredConfirmations || [])]
+  if (required.some(key => !acknowledgements.has(key)) || blockers().length) return
+  // The posted targetId comes from the same value the review area displays (see previewTarget()).
+  const target = previewTarget()
+  if (!target) { toast('error', '发布目标不可用', '预览返回的目标标识缺失或不一致；未发送请求，请重新生成预览。'); return }
+  const body = { operationId: crypto.randomUUID(), previewId: preview.previewId, revision: preview.revision, diffDigest: preview.diffDigest, targetId: target.targetId, confirmations: required }
+  try { localStorage.setItem(operationStorageKey, body.operationId) } catch { toast('error', '无法保留发布恢复编号，未发送请求。'); return }
+  operation = { operationId: body.operationId, revision: preview.revision, state: 'pending', runtime: 'pending', code: null }
+  operationBusy = true
+  renderStatus()
+  renderPreviewState()
+  try {
+    const result = await call('POST', '/workbench/operations', body)
+    handleOperation(result.operation, body.operationId)
+  } catch (e) {
+    if (e.disposition?.operationStarted === false) {
+      // The request provably never started: this page's own handle may be dropped.
+      operation = null
+      clearStoredOperation(body.operationId)
+      preview = null
+      acknowledgements.clear()
+      toast('error', '本次未提交发布', `${e.message}本页原文仍保留，请重新预览。`)
+    } else toast('warning', '发布结果未知；不会自动重试', '已保留恢复编号，可查询状态。', [['查询状态', queryOperation, 'primary']])
+  } finally {
+    operationBusy = false
+  }
+  renderSettings()
+  renderStatus()
+  renderPreviewState()
+}
+async function confirmReplace(route, title) {
+  if (!queue) return
+  if (busy() || ['failed', 'conflict'].includes(queue.state.phase)) { toast('warning', '当前无法替换草稿', '请先处理保存失败或冲突，并等待进行中的操作结束。'); return }
+  actionBusy = true
+  renderStatus()
+  try { await queue.replace(body => call('POST', route, body), () => call('GET', '/workbench')) } catch (e) { toast('error', title, e.message) }
+  finally { actionBusy = false }
+  if (queue.state.phase === 'saved') {
+    invalidateUndo(route.endsWith('import-native') ? '导入原生配置已更新草稿结构，先前的列表撤销记录已失效。' : '已重置为默认工作台草稿，先前的列表撤销记录已失效。')
+    applied = false
+    toast('success', title, '私有草稿已更新并自动保存；未发布。')
+  } else if (queue.state.error) error(queue.state.error)
+  renderAll()
+}
+
+// ---- modals ----
+function rawBytes() { $('raw-byte-badge').textContent = `${bytes($('raw-jsonc-textarea').value).toLocaleString()} / 50,000 bytes` }
+function openRawModal() {
+  $('raw-jsonc-textarea').value = memory().text
+  $('raw-error-text').hidden = true
+  rawBytes()
+  openDialog('raw-modal')
+  $('raw-jsonc-textarea').focus?.()
+}
+function diagSummary() {
+  const lines = [`状态: ${catalogLabel()} (${catalog.status})`, `来源: ${catalogRaw?.source || 'host-cli'} · provenance: ${catalogRaw?.provenance || 'unverified'}`, `模型条目: ${catalog.models.length}`]
+  if (catalog.diagnostics.length) lines.push('诊断:', ...catalog.diagnostics.map(code => `  ${code}`))
+  else lines.push('诊断: 无')
+  if (catalogRaw?.cache) lines.push(`缓存: ${catalogRaw.cache.hit ? 'hit' : 'miss'} · ttl ${catalogRaw.cache.ttlMs ?? 60000}ms`)
+  if (catalogRaw?.fetchedAt) lines.push(`fetchedAt: ${catalogRaw.fetchedAt}`)
+  if (catalogRaw?.error) lines.push(`错误: ${catalogRaw.error.code || catalogRaw.error}`)
+  if (catalogRaw?.refresh) lines.push(`刷新: ${catalogRaw.refresh.kind || 'cli'}`)
+  return lines.join('\n')
+}
+function openDiagModal() {
+  $('diag-raw-pre').textContent = catalogRaw ? diagSummary() : '尚未探测'
+  $('diag-toggle-logs').setAttribute('aria-checked', String(logs))
+  openDialog('diag-modal')
+}
+function setLogs(next) {
+  logs = next
+  if (logTimer) { clearTimeout(logTimer); logTimer = null }
+  if (logs) logTimer = setTimeout(() => { logs = false; trace.clear() }, 1800000)
+  $('diag-toggle-logs').setAttribute('aria-checked', String(logs))
+}
+function openImport() {
+  $('import-error').hidden = true
+  openDialog('import-dialog')
+}
+
+// ---- tabs / context bar ----
+function switchTab(next, focus = false) {
+  tab = next
+  for (const [id, view, name] of [['tab-roles', 'view-roles', 'roles'], ['tab-settings', 'view-settings', 'settings']]) {
+    const on = name === tab
+    $(id).setAttribute('aria-selected', String(on))
+    $(id).tabIndex = on ? 0 : -1
+    $(view).hidden = !on
+  }
+  if (tab === 'settings') renderSettings()
+  else { renderTargetAndSwitches(); renderNav(); renderPane() }
+  if (focus) $(`tab-${tab}`).focus?.()
+}
+function bind() {
+  for (const id of ['picker', 'raw-modal', 'diag-modal', 'data-dialog', 'import-dialog']) {
+    $(id).addEventListener('close', () => {
+      const target = $(id).returnFocus
+      // A delayed close may outlive a re-render; fall back to the live control with the same id.
+      if (target) {
+        if (target.isConnected === false && target.id) document.getElementById(target.id)?.focus?.()
+        else target.focus?.()
+      }
+      if (queue) { renderStatus(); renderPreviewState() }
+    })
+  }
+  $('tab-roles').addEventListener('click', () => switchTab('roles'))
+  $('tab-settings').addEventListener('click', () => switchTab('settings'))
+  for (const id of ['tab-roles', 'tab-settings']) $(id).addEventListener('keydown', event => {
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+    event.preventDefault()
+    switchTab(tab === 'roles' ? 'settings' : 'roles', true)
+  })
+  $('ctx-tools-toggle').addEventListener('click', () => {
+    const bar = $('context-bar')
+    const open = bar.dataset.mobileOpen !== 'true'
+    bar.dataset.mobileOpen = String(open)
+    $('ctx-tools-toggle').setAttribute('aria-expanded', String(open))
+    $('ctx-tools-state').textContent = open ? '收起 ▴' : '展开 ▾'
+  })
+  $('ctx-apply-btn').addEventListener('click', () => applyDirectory())
+  $('ctx-dir-input').addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); applyDirectory() } })
+  $('catalog-refresh-btn').addEventListener('click', async () => { await refreshCatalog(true); toast('info', '已请求刷新目录建议', `${catalogLabel()}${catalogDescription() ? ` · ${catalogDescription()}` : ''}。`) })
+  $('open-raw-btn').addEventListener('click', openRawModal)
+  $('open-diag-btn').addEventListener('click', openDiagModal)
+  $('import-native-btn').addEventListener('click', openImport)
+  $('reset-defaults-btn').addEventListener('click', () => showData('重置为内置默认', '将把插件私有草稿原文替换为内置默认配置；写入开关与守卫设置保留，不发布。', { confirmLabel: '重置草稿', onConfirm: () => confirmReplace('/workbench/reset-defaults', '重置为内置默认') }))
+  $('global-toast-close').addEventListener('click', () => { $('global-toast').hidden = true })
+  $('toggle-allow-writes').addEventListener('click', () => { queue.editSetting('allowGlobalWrites', !memory().settings.allowGlobalWrites); renderSettings(); renderStatus() })
+  $('toggle-claude-guard').addEventListener('click', () => { queue.editSetting('claudeGuardEnabled', !memory().settings.claudeGuardEnabled); renderSettings(); renderStatus() })
+  $('preview-generate-btn').addEventListener('click', openPreview)
+  $('view-pinned-btn').addEventListener('click', () => showData('本次固定草稿原文 · 发布时编译为受管 preset', previewText))
+  $('publish-exec-btn').addEventListener('click', publish)
+  $('mobile-scope-select').addEventListener('change', () => select($('mobile-scope-select').value))
+  $('raw-close-btn').addEventListener('click', () => closeDialog('raw-modal'))
+  $('raw-cancel-btn').addEventListener('click', () => closeDialog('raw-modal'))
+  $('raw-jsonc-textarea').addEventListener('input', rawBytes)
+  $('raw-apply-btn').addEventListener('click', () => {
+    const text = $('raw-jsonc-textarea').value
+    try { parseNative(text) } catch (e) { $('raw-error-msg').textContent = e.message; $('raw-error-text').hidden = false; return }
+    $('raw-error-text').hidden = true
+    applyRawText(text, '原始 JSONC 已被手动应用，先前的列表单步撤销记录已失效。')
+    closeDialog('raw-modal')
+  })
+  $('diag-close-btn').addEventListener('click', () => closeDialog('diag-modal'))
+  $('diag-ok-btn').addEventListener('click', () => closeDialog('diag-modal'))
+  $('diag-toggle-logs').addEventListener('click', () => setLogs(!logs))
+  $('diag-export-btn').addEventListener('click', () => showData('诊断元数据', trace.export()))
+  $('diag-clear-btn').addEventListener('click', () => { trace.clear(); toast('info', '已清空本页诊断元数据', '') })
+  $('picker-close').addEventListener('click', closePicker)
+  $('picker-cancel').addEventListener('click', closePicker)
+  $('search').addEventListener('input', () => { pickerActive = -1; renderOptions() })
+  $('search').addEventListener('keydown', event => {
+    if (event.isComposing || event.keyCode === 229) return
+    // Navigation and apply use the same filtered list the options were rendered from.
+    const count = pickerList.length
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      if (!count) return
+      event.preventDefault()
+      pickerActive = event.key === 'ArrowDown' ? (pickerActive + 1) % count : (pickerActive <= 0 ? count - 1 : pickerActive - 1)
+      renderOptions()
+    } else if (event.key === 'Enter' && pickerActive >= 0) {
+      const item = pickerList[pickerActive]
+      if (!item) return
+      event.preventDefault()
+      applyPicker(item)
+    }
+  })
+  $('refresh').addEventListener('click', () => refreshCatalog(true))
+  $('data-close').addEventListener('click', () => { confirmAction = null; closeDialog('data-dialog') })
+  $('data-confirm').addEventListener('click', async () => {
+    const fn = confirmAction
+    if (!fn) return
+    confirmAction = null
+    closeDialog('data-dialog')
+    await fn()
+  })
+  $('import-close').addEventListener('click', () => closeDialog('import-dialog'))
+  $('import-cancel').addEventListener('click', () => closeDialog('import-dialog'))
+  $('import-from-target-btn').addEventListener('click', () => { closeDialog('import-dialog'); confirmReplace('/workbench/import-native', '导入原生配置为草稿') })
+  $('import-confirm').addEventListener('click', () => {
+    const text = $('import-text').value
+    try { parseNative(text) } catch (e) { $('import-error').textContent = e.message; $('import-error').hidden = false; return }
+    $('import-error').hidden = true
+    closeDialog('import-dialog')
+    applyRawText(text, '导入的原文已替换草稿，先前的列表单步撤销记录已失效。')
+  })
+  window.addEventListener('beforeunload', event => {
+    if (queue && (queue.dirty() || fieldDrafts.size)) { event.preventDefault(); event.returnValue = '' }
+  })
+}
+async function applyDirectory() {
+  const directory = $('ctx-dir-input').value.trim()
+  const outcome = await selectContext(directory || null, { notify: true })
+  if (outcome === 'applied') toast('info', '已应用目录', `后续目录建议按 ${contextDirectory || '未绑定目录'} 作用域探测。`)
+}
+function restoreOperation() {
+  const stored = readStoredOperation()
+  if (typeof stored !== 'string' || stored === '') return
+  const id = parseStoredOperation(stored)
+  if (!id) {
+    // Unknown record: it is reported and left in place (never silently dropped or overwritten).
+    toast('error', '无法识别的发布恢复记录', '本地保存的发布恢复编号格式无效，未发起查询；原记录保持不变。', [])
+    return
+  }
+  // A restored handle is QUERY-ONLY: the result is unknown, so nothing is ever re-sent.
+  operation = { operationId: id, revision: null, state: 'unknown', runtime: 'pending', code: null }
+  toast('warning', '上次发布结果待查询', `恢复编号 ${id}；不会自动重试发布。`, [['查询状态', queryOperation, 'primary']])
+}
+
+async function init() {
+  bind()
+  host = connectHost()
+  host.onReady?.(context => { applyHostReady(context,document.documentElement); renderHostMode(); selectContext(context.directory) })
+  host.onDirectory?.(directory => selectContext(directory))
+  try { snapshot = await call('GET', '/workbench') } catch (e) { error(e); $('draft-status-badge').textContent = '未连接'; setTone($('draft-status-badge'), 'error'); return }
+  queue = createDraftQueue(snapshot, body => call('PATCH', '/workbench/draft', body), stateChanged)
+  restoreOperation()
+  renderAll()
+  refreshCatalog()
+  setInterval(() => { renderPreviewState(); if (!refreshing) refreshCatalog() }, 15000)
+}
+init()

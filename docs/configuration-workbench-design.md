@@ -1,8 +1,10 @@
 # OMO Coworkers 配置工作台架构与边界（API v5）
 
+本次 `9.2.0` 按确认原型完成配置交互重设计，独立 Oracle 实现复审三项均 PASS；最终离线全套 189 项中 188 项通过、0 失败、1 项可选 Playwright 检查跳过。另有绑定具体源码版本的独立产品浏览器记录。原生配置协议保持不变，本轮未执行安装。
+
 > - **文档状态**：现行单一独立平铺默认配置链 + 受管 `preset` 增量发布工作台架构（工作台 API v5）
-> - **包版本**：`9.1.0`（受管 preset 增量发布与逐字段编辑；`package.json` 引擎要求 `openchamber >= 2.8.0`、`node >= 20`；[`openchamber/native-config/manifest.json`](../openchamber/native-config/manifest.json) 资产兼容声明 `omo: "3.0.8"`、`opencode: "2.4.2"`、`openchamber: "2.8.0"`）
-> - **验证与授权边界**：受管 `preset` 增量发布与逐字段角色编辑器已通过独立 Oracle 实质复审（正确性、安全/权限/隐私、持久化均 PASS），全套离线测试 **149 项中 148 项通过、0 失败、1 项可选 `WORKBENCH_PLAYWRIGHT` 检查跳过**。`9.1.0` 版本同步另经包解析与重定位检查；安装与真实运行态仍未验证。
+> - **包版本**：`9.2.0`（受管 preset 增量发布与逐字段编辑；`package.json` 引擎要求 `openchamber >= 2.8.0`、`node >= 20`；[`openchamber/native-config/manifest.json`](../openchamber/native-config/manifest.json) 资产兼容声明 `omo: "3.0.8"`、`opencode: "2.4.2"`、`openchamber: "2.8.0"`）
+> - **验证与授权边界**：受管 `preset` 增量发布与重设计界面的独立 Oracle 实质复审三项均 PASS，全套离线测试 **189 项中 188 项通过、0 失败、1 项可选 `WORKBENCH_PLAYWRIGHT` 检查跳过**。版本同步另经包解析与重定位检查；安装与真实运行态仍未验证。
 
 ---
 
@@ -20,26 +22,25 @@
 
 ### 2.1 双页结构与顶栏
 
-- **一级导航**：**`角色`** | **`设置`**，顶栏右侧显示固定发布目标 **`全局 OMO`**，写入完成后追加 **`待重载`** 提示（仅表达落盘后需手动重载 OpenCode）。
+- **一级导航**：**`角色与配置`** | **`设置与发布`**。顶栏展示草稿状态与宿主主题；服务端目标路径及 `targetId` 位于设置页，不从工作目录推算目标。写入完成后的待重载状态仅表达需手动重载 OpenCode。
 - **`角色` 页（逐字段编辑）**：
-  - 从当前私有草稿解析 `agents`、`acpAgents` 与 `council` 展示在左侧角色列表；右侧详情按一行一字段渲染：字符串（长文本或 `prompt`/`routing` 类字段用 `<textarea>`）、严格有限 JSON 数字（`inputMode="decimal"`）、布尔复选框、`null` 只读占位、嵌套对象/数组递归面板（支持新增/移除键或数组元素，阻止 `__proto__`/`constructor`/`prototype` 键）。
+   - 从私有草稿解析 `agents`、`acpAgents` 与 `council` 展示角色列表；普通角色按模型与行为、Skills / MCP、说明与提示词分组，ACP 与 Council 保留各自原生字段结构，未知字段通过高级结构编辑。字符串、严格有限数字、布尔、`null` 与嵌套字段保持类型化控件；字符串列表使用独立出现项，支持筛选、排序、批量预览追加及会随后续相关编辑失效的单步私有撤销。
   - [`openchamber/panel/fields.js`](../openchamber/panel/fields.js) 通过定位 JSONC 值区间原地替换文本，保留兄弟字段、注释与格式；增删字段时仅格式化其直接所属对象。
-  - `model` / `wrapperModel` 与 `variant` 始终为自由手填文本框，附带 `<datalist>` 补全（`variant` 仅列本地目录对应模型的真实 `variant` ID），不依赖 `<select>` 或目录可用性。
-  - 对 `acpAgents` 明确区分 `wrapperModel` 与外部内部模型；界面仅禁止新增 `requestedVariant`（既有 `requestedVariant` 只读保留），原生 `acpAgents` 同样不支持的 `variant` 若经手工填写则由服务端 schema 校验拒绝。
+   - `model` / `wrapperModel` 与 `variant` 始终为自由手填单行文本框，`combobox.js` 提供键盘建议，`app.js` 连接目录浏览与发起字段。variant 仅列完整模型 ID 对应的真实建议，目录不可用时仍可手填；缺省值不自动写入，空字符串与显式移除分开，刷新保留输入节点。
+   - 对 `acpAgents` 明确区分 `wrapperModel` 与外部内部模型；结构化界面仅对代理对象直接字段 `variant` / `requestedVariant` / `wrapperVariant` 禁止新增、只读展示既有值，环境变量同名键仍可编辑。高级原文输入仍由服务端严格 schema 校验。
   - 未完成或非法的字段输入仅保存在页面内存 `fieldDrafts` 中（切换角色、刷新目录或保存冲突时不改写底层 JSON），并在页脚暂停 `预览发布`，直至修正或显式点击 `取消未完成输入`。
-- **`设置` 页（四组）**：
-  1. **高级原文 · JSON / JSONC**：完整原生文本编辑器（保留注释与未知字段）、未完成字段取消提示、`导出草稿原文`（文本弹窗手动复制，无自动下载或服务端导出）与 `导入原生文件文本`（上限 `50,000` UTF-8 字节，拒绝旧版 `omo-workbench` 备份）。
-  2. **内置默认与全局导入**：展示唯一内置默认文件哈希及当前草稿匹配状态，`查看内置默认`、`重置为内置默认`（`POST /workbench/reset-defaults`）与 `导入全局为草稿`（`POST /workbench/import-native`，依据固定原生 schema 识别嵌套 `agents` 映射并将全局激活 `preset` 链与根 `agents` 展平提取为独立平铺草稿；仅当所选预设或其 `extends` 父链最终解析后的有效 `marketplace` 激活列表非空时报 `409 UNSUPPORTED_PRESET_IMPORT` 拒绝并保留原私有草稿、修订号、台账与全局文件，子链清空激活或未选中预设不阻断，不增加 `marketplace` 管理界面）。
-  3. **发布与运行**：`允许写入全局配置`（默认关闭）与 `claudeGuard · 独立守卫设置`（默认关闭，不写入原生 OMO JSON）。
-  4. **诊断**：`本页诊断元数据 · 30 分钟`（默认关闭，仅页面内存环形缓冲最多 100 条结构化状态元数据，30 分钟自动关闭且刷新清空；严禁记录正文、差异、环境变量或凭据）。
+- **工具与发布区分工**：顶部工具区连接工作目录、建议刷新、原始 JSONC、诊断、原生导入与重置；手机可折叠。原文对话框在通过语法检查并手动应用后才保存，导出使用文本弹窗手动复制，不提供自动下载。粘贴导入上限 `50,000` UTF-8 字节并拒绝旧版 `omo-workbench` 备份。
+- **显式替换**：重置从唯一默认文件替换私有草稿；读取全局配置使用 `POST /workbench/import-native`，展平激活继承链与根 `agents`。有效 `marketplace` 激活非空时报 `409 UNSUPPORTED_PRESET_IMPORT` 且不改草稿或全局文件；子链清空激活、未选中预设不阻断。
+- **`设置与发布` 页**：展示实际目标、默认关闭的写入/守卫开关、语义发布差异、独立提示词资源、服务端确认项及高级原始差异。发布审阅嵌在本页，不再另开预览弹窗。诊断对话框的记录开关默认关闭，仅页面内存最多 100 条、30 分钟自动关闭，禁止记录正文、差异值、环境变量和凭据。
 
 ### 2.2 响应式与无障碍约束
 
 | 视口断点 | 布局与交互约束 |
 | --- | --- |
-| **桌面端（`>= 560px`）** | 左侧 `200px` 角色列表 + 右侧逐字段详情；`设置` 页原生编辑器最小高度 `360px`。 |
-| **手机端（`< 560px`）** | 角色列表与详情切换显示（左上返回 `‹ 角色`）；全屏模型目录弹窗搜索框 `16px` 防缩放；底部状态与操作区适配 `env(safe-area-inset-bottom)`。 |
-| **通用约束** | 交互控件最小触控高度 `44px`，状态不单纯依赖颜色区分并配备可访问名称；校验提示使用 `aria-invalid` 与 `role="status"`。 |
+| **宽屏（`> 760px`）** | 左侧 `244px` 配置导航与右侧字段详情并排；发布审阅位于设置页。 |
+| **窄屏（`<= 760px`）** | 单栏详情，以“当前编辑对象”下拉选择普通角色、ACP 或 Council；顶部目录与草稿工具可折叠。 |
+| **手机或粗指针** | 实际点击盒至少 `44px`、可编辑输入字号至少 `16px`，长值与建议可达；具体视口须由独立浏览器测量，不以媒体查询存在代替通过。 |
+| **通用约束** | 状态不单靠颜色区分，控件有可访问名称，校验提示使用 `aria-invalid` 与 `role="status"`。 |
 
 ---
 
@@ -90,4 +91,4 @@
 ## 6. 非本版范围与待验证外部边界
 
 - **非本版范围**：多方案市场管理、私有草稿内维护多预设、扩展主动迁移或删除全局根 `agents`、项目级 OMO 覆盖合并、自动写前备份/浏览器下载、`restore` 自动回滚、`hotApply` 热刷新、自动重载/重启外部 OpenCode 进程、`writer` 运行时提示词改写。
-- **待验证外部边界**：安装后行为、真实 OpenChamber 宿主权限/加载、真实 `opencode` CLI 与 `magpie` 模型目录返回、`claude-agent-acp` / `agy` 本机 `PATH` 可用性、Claude 默认 `ANTHROPIC_MODEL` / `CLAUDE_CODE_EFFORT_LEVEL` 端点兼容、`observer` 视觉输入、手动重载生效及实机双端视觉均尚待核验。全套中的可选真实浏览器 CSS 检查因未提供 `WORKBENCH_PLAYWRIGHT` 跳过，未自动安装浏览器；既有局部 CSS 证据不代表完整新界面验收。
+- **待验证外部边界**：安装后行为、真实 OpenChamber 宿主权限/加载、真实 `opencode` CLI 与 `magpie` 模型目录返回、`claude-agent-acp` / `agy` 本机 `PATH` 可用性、Claude 默认 `ANTHROPIC_MODEL` / `CLAUDE_CODE_EFFORT_LEVEL` 端点兼容、`observer` 视觉输入、手动重载生效及实机双端视觉均尚待核验。全套中的可选 CSS 检查因未提供 `WORKBENCH_PLAYWRIGHT` 跳过，未自动安装浏览器；本轮另行使用已有 Chromium 验证真实产品 iframe 与官方 SDK，API 为内存夹具。物理 IME、原生 200% 缩放、完整屏幕阅读器与真实多标签客户端仍未验证。

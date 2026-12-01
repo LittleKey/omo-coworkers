@@ -1,8 +1,10 @@
-# 默认配置确认清单与权威边界（9.1.0 · 受管 Preset 增量发布 / API v5）
+# 默认配置确认清单与权威边界（9.2.0 · 受管 Preset 增量发布 / API v5）
+
+本次 UI 重设计未修改默认 JSON、角色授权或提示词资源。v9.2.0 已通过独立 Oracle 实现复审与隔离产品浏览器验证，最终离线全套 189 项中 188 项通过、0 失败、1 项可选检查跳过。
 
 > - **唯一默认配置数据源**：[`openchamber/native-config/defaults/oh-my-opencode-slim.json`](../openchamber/native-config/defaults/oh-my-opencode-slim.json)（独立平铺默认配置，整合全部 10 个普通角色模型/等级/技能/MCP、2 个便携 ACP 代理含 `claude` 五项便携 `env`、`disabled_agents: []`、`council.presets.default` 双席位映射及角色描述/路由字段；发布时由 [`openchamber/native-config/native-preset.mjs`](../openchamber/native-config/native-preset.mjs) 编译入受管 `presets["omo-coworkers"]` 并增量合并显式根配置）。
 > - **独立冻结资产与外部守卫**：7 份活动提示词文件由 [`openchamber/native-config/manifest.json`](../openchamber/native-config/manifest.json)（`version = "7.0.0"`，仅包含 `format`、`version`、`compatibility` 与 `prompts`）管理；`claudeGuardEnabled` 与固定 `writerTransformEnabled: false` 独立写入 `.omo-coworkers/behavior.json`。
-> - **状态与未验证声明**：受管 `preset` 增量发布、默认配置与逐字段角色编辑已通过独立 Oracle 实质复审（正确性、安全/权限/隐私、持久化均 PASS），全套离线测试 **149 项中 148 项通过、0 失败、1 项可选 `WORKBENCH_PLAYWRIGHT` 检查跳过**。`9.1.0` 版本同步另经包解析与重定位检查；真实安装、宿主、CLI/远端模型、`claude-agent-acp`/`agy` `PATH`、`claude-opus-5-5`/`xhigh` 端点、`observer` 视觉输入、重载及实机视觉仍待核验。既有局部 CSS 证据不代表完整新界面验收。`manifest.json` 资产兼容声明：`omo@3.0.8`、`opencode@2.4.2`、`openchamber@2.8.0`（`package.json` 引擎要求 `openchamber >= 2.8.0`、`node >= 20`）。
+> - **状态与未验证声明**：受管 `preset` 增量发布、默认配置与重设计界面的独立 Oracle 实质复审三项均 PASS；当前工作树最终全套离线测试 **189 项中 188 项通过、0 失败、1 项可选 `WORKBENCH_PLAYWRIGHT` 检查跳过**，包含包解析与重定位检查。独立浏览器使用真实产品 iframe、官方 SDK 与内存 API 夹具；真实安装、宿主、CLI/远端模型、`claude-agent-acp`/`agy` `PATH`、`claude-opus-5-5`/`xhigh` 端点、`observer` 视觉输入、重载及实机视觉仍待核验。`manifest.json` 资产兼容声明：`omo@3.0.8`、`opencode@2.4.2`、`openchamber@2.8.0`（`package.json` 引擎要求 `openchamber >= 2.8.0`、`node >= 20`）。
 
 ---
 
@@ -30,7 +32,7 @@
 ## 2. ACP 代理默认与原生 schema 隔离边界
 
 1. **`wrapperModel` ≠ 外部代理内部模型**：`wrapperModel` 仅决定 OpenCode 调用外部 ACP 代理时包装层的 LLM。`claude` 的内部模型由本机外部环境/配置（含默认便携 `env.ANTHROPIC_MODEL`）决定；`antigravity` 的内部模型仅在任务显式指定时经 `acp_run.model` 传入（支持 `gemini-4-hydrogen`、`gemini-4-neon`、`gemini-4-argon`），未指定时由 `agy` 使用其自身默认。
-2. **原生 `acpAgents` 不支持 `variant` / `requestedVariant`**：OMO `3.0.8` 原生 `acpAgents.<id>` schema（[`openchamber/native-config/schema/omo-3.0.8.json`](../openchamber/native-config/schema/omo-3.0.8.json) 第 1616 行起）不存在 `variant` 或 `requestedVariant` 字段；现行默认 JSON 与工作台增量编译均不主动生成该字段。其中界面（[`openchamber/panel/app.js`](../openchamber/panel/app.js)）仅阻止在 `acpAgents` 下新增 `requestedVariant` 并对既有 `requestedVariant` 保持只读保留；`acpAgents` 下的 `variant` 可在界面或原文中手工输入，但在预览与发布时会由服务端严格 `omo-3.0.8.json` schema 校验拒绝。
+2. **原生 `acpAgents` 不支持代理对象直接字段 `variant` / `requestedVariant` / `wrapperVariant`**：默认 JSON 与增量编译不主动生成它们。结构化界面对这些直接字段阻止新增、对既有值只读展示，并保留原文入口；`env.variant` 等环境变量键可正常编辑。高级原文允许保留输入，预览与发布时仍由服务端严格 schema 校验拒绝不支持的直接字段。
 3. **随包便携参数与局部 `env` 合并边界**：`claude-agent-acp` 与 `agy` 在仓库默认中保留便携命令名；`acpAgents.claude.env` 包含以下 5 项便携非敏感默认（其实际可用性仍依赖本机 Claude/端点支持，尚未独立实测）。由于 OMO `3.0.8` 规定 `acpAgents` 不能置于 agent `preset`，发布时增量合并至全局根 `acpAgents`：**源中显式字段按预览覆盖目标对应字段**（例如默认中的便携 `command`、`args`、`wrapperModel`、`permissionMode`、`timeoutMs`、已声明的 `env` 键与提示词字段均会覆盖本机已有对应键值，原有本机绝对路径 `command` 会被便携命令名替换），**仅未声明字段保留**（如源中省略的 `cwd`、`env` 中未提及的凭据或环境变量及未知兄弟键通过对象逐叶增量合并保留原位）。
 
 ### 2.1 `acpAgents.claude` 与 `acpAgents.antigravity` 默认字段

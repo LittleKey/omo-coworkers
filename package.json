@@ -1,6 +1,6 @@
 {
   "name": "omo-coworkers",
-  "version": "9.1.0",
+  "version": "9.2.0",
   "type": "module",
   "description": "OpenChamber native OMO configuration workbench with private JSON/JSONC drafts, managed preset publication, structured field editing, and native skills and plugin contributions.",
   "license": "MIT",

@@ -1,8 +1,10 @@
 # Sources
 
-## 当前包来源（9.1.0 · 受管 Preset 增量发布 / API v5）
+本次 `9.2.0` 的配置交互重设计已通过独立产品浏览器验证、Oracle 实现复审及最终离线全套；这些结果不代表已安装扩展或真实运行态通过验证。
 
-- **包清单与贡献边界**：`package.json`（`9.1.0`，MIT License）声明引擎要求 `openchamber >= 2.8.0` 与 `node >= 20`，`files` 白名单仅包含 `openchamber/`、`skills/`、`plugins/` 及文档/许可文件。`openchamber.contributes` 声明移动端适配面板 `openchamber/panel/index.html`、宿主服务 `openchamber/service/main.mjs`（`runtime: "host"`，不含 `provides: ["opencode"]` 代理权限）、技能目录 `skills/` 及 OpenCode 插件 `openchamber/plugin/`（`openchamber/plugin/package.json` 版本 `9.1.0`）。
+## 当前包来源（9.2.0 · 受管 Preset 增量发布 / API v5）
+
+- **包清单与贡献边界**：`package.json`（`9.2.0`，MIT License）声明引擎要求 `openchamber >= 2.8.0` 与 `node >= 20`，`files` 白名单仅包含 `openchamber/`、`skills/`、`plugins/` 及文档/许可文件。`openchamber.contributes` 声明移动端适配面板 `openchamber/panel/index.html`、宿主服务 `openchamber/service/main.mjs`（`runtime: "host"`，不含 `provides: ["opencode"]` 代理权限）、技能目录 `skills/` 及 OpenCode 插件 `openchamber/plugin/`（`openchamber/plugin/package.json` 版本 `9.2.0`）。
 - **唯一默认源、基础原语、受管 Preset 编译与原生校验**：
   - `openchamber/native-config/defaults/oh-my-opencode-slim.json` 为唯一活跃平铺默认配置源（完整包含 10 个普通角色模型含 `oracle: magpie/auto/gpt-6-astra / xhigh` 与字面 `skills`/`mcps`、便携 `acpAgents` 含 `claude` 五项便携 `env`、`disabled_agents: []`、`council.presets.default` 双席位映射 `gpt-6-astra` 与 `gemini-4-neon` 及角色描述/路由字段；不含原生 `acpAgents` 不支持的 `requestedVariant`）。
   - `openchamber/native-config/native-primitives.mjs` 封装 `hash`、`NativeError` 与基于 `vendor/jsonc-parser` 的只读 `parse`（拒绝 `INVALID_JSONC` 与重复或原型污染键 `AMBIGUOUS_KEYS`）。
@@ -16,15 +18,15 @@
   - `openchamber/service/behavior-settings.mjs`（`behavior.lock`、`ESRCH` + `lstatSync` 死锁恢复，固定输出 `writerTransformEnabled: false`）与 `openchamber/plugin/{index.mjs,behavior-settings.mjs}` + `plugins/claude-advisor/` 仅控制 `claudeGuard` 守卫；**旧版 `writer` 运行时提示词转换与 `OMO_COWORKERS_ENABLE_WRITER_ROLE` 已移除不再执行**，历史 `writerTransformEnabled` 字段仅接受 `false`（其余失败关闭为 `blocked`）。
   - `openchamber/service/model-catalog.mjs` 维持独立于插件挂钩的宿主 CLI 并行目录查询（`opencode models` + `opencode api GET /api/model?location[directory]=...`，`shell: false`、18 秒预算、1 MiB 上限、`SIGKILL` 直接子进程、60 秒 16 目录 LRU 内存缓存、16 路并发上限 `CATALOG_BUSY`、Linux `path.normalize` 校验、无磁盘快照；返回 `source: "host-cli"`、`provenance: "unverified"`、`locationMatch: false`）。
 - **面板界面与随包技能/文档**：
-  - `openchamber/panel/{index.html,panel.css,app.js,fields.js,model.js,diagnostics.js}`（`model.js` `VERSION = "9.1.0"`）与 `openchamber/panel/vendor/` 实现 `角色`（`fields.js` 逐行类型化 JSONC 值区间编辑 `agents`/`acpAgents`/`council`、`model`/`wrapperModel`/`variant` 自由手填 + 本地目录 `<datalist>` 补全、仅对 `acpAgents.*.requestedVariant` 阻止新增并只读保留、`acpAgents.*.variant` 手工输入交由服务端 schema 拒绝、未完成字段内存隔离并暂停 `预览发布`）与 `设置`（`高级原文` 完整 JSON/JSONC 编辑器、300ms 防抖私有保存、弹窗手动复制/粘贴导入、显式内置默认查看/重置/全局导入、两项开关、默认关闭 30 分钟仅内存诊断元数据缓冲）双页、响应式布局（`<560px`）、按服务端动态渲染 `requiredConfirmations` 及 `omo-workbench-pending-operation-v5` 查询恢复（仅凭 `operationStarted: false` 清除句柄）。
+  - `openchamber/panel/{index.html,panel.css,app.js,fields.js,model.js,diagnostics.js}`（版本 `9.2.0`）与 vendor 提供双页框架、JSONC 值区间编辑、300ms 私有保存、原文导入导出、开关及诊断。`dom.js` 封装界面节点，`editor.js` 提供类型化与高级字段，`combobox.js` 提供自由输入及真实目录建议，`lists.js` 维护字面有序出现项与单步私有撤销，`diff.js` 只读展开服务端差异并保留 raw 索引。`app.js` 按普通角色 / ACP / Council 组织真实控件与目录浏览，连接设置页内的发布审阅；原文对话框需手动应用后进入保存队列。结构化界面仅对 ACP 代理对象直接字段 `variant` / `requestedVariant` / `wrapperVariant` 阻止新增、只读展示既有值，`env.variant` 等同名环境变量键可正常编辑；未完成字段仍内存隔离并暂停发布。服务端 `requiredConfirmations` 与原 `omo-workbench-pending-operation-v5` 查询恢复协议保持不变。
   - `skills/` 随包提供 `maintaining-product-engineering-docs`、`domain-modeling`、`humanizer`。现行工作台设计架构与默认配置决议分别见 [docs/configuration-workbench-design.md](docs/configuration-workbench-design.md) 与 [docs/default-configuration-checklist.md](docs/default-configuration-checklist.md)。
-- **验证与未证明边界**：独立 Oracle 实质复审在正确性、安全/权限/隐私与持久化范围均 PASS；主会话全套离线测试（`.opencode/work/preset-native/final/full-settled.log`、`full-settled.exit`）退出码 `0`，**149 项中 148 项通过、0 失败、1 项跳过**。显式选用已安装的 OMO `3.0.8` / OpenChamber `2.8.1` 检查夹具；唯一跳过项需自备 `WORKBENCH_PLAYWRIGHT`，此前未改 CSS 的局部浏览器证据不代表完整新界面验收。`9.1.0` 版本同步另经包解析与重定位检查；真实安装、CLI、宿主加载/授权、模型或 ACP 执行、手动重载生效及实机视觉仍待核验。
+- **验证与未证明边界**：独立 Oracle 最后一次实现复审在正确性、安全/权限/隐私与持久化范围均 PASS，R1–R12 及视觉结构问题已关闭。主会话最终离线全套（`.opencode/work/configuration-ui-implementation/final/suite-20261201T011719/summary.json`）退出码 `0`，**189 项中 188 项通过、0 失败、1 项跳过**；19 个文件逐个限制为 384 MiB 内存、128 MiB Node heap、30 秒。显式选用已安装的 OMO `3.0.8` / OpenChamber `2.8.1` 夹具，包含包解析与重定位检查。唯一跳过项需自备 `WORKBENCH_PLAYWRIGHT`；另行执行的独立 Chromium 验证使用真实产品 iframe 与官方 SDK、内存 API 夹具，各阶段结果保留各自源码绑定。真实安装、CLI、宿主加载/授权、模型或 ACP 执行、手动重载生效及实机视觉仍待核验。
 
 ---
 
 ## 溯源与第三方许可归属（Provenance & Third-Party Attribution）
 
-- **历史版本溯源**：本仓库早期的独立安装器（`1.x`–`3.3.0`）及多阶段配置投影/推荐机制演进记录完整保留在 Git 提交历史中，不再属于当前包产物、配置所有权或运行时路径；早期个人环境兼容校验或运行态记录不代表当前 `9.1.0` 单一原生链状态。
+- **历史版本溯源**：本仓库早期的独立安装器（`1.x`–`3.3.0`）及多阶段配置投影/推荐机制演进记录完整保留在 Git 提交历史中，不再属于当前包产物、配置所有权或运行时路径；早期个人环境兼容校验或运行态记录不代表当前 `9.2.0` 单一原生链状态。
 - **自有源码与默认许可**：仓库自有源码、`plugins/claude-advisor/` 守卫插件及自研技能（`skills/maintaining-product-engineering-docs/`、`skills/domain-modeling/`）按根目录 [LICENSE](LICENSE)（MIT License，Copyright (c) 2026 LittleKey）分发；提示词与默认配置仅含扩展自有模板及便携命令名，不含任何用户配置、凭据或环境变量缓存。
 - **第三方嵌入式资产与许可义务**：
   - **`jsonc-parser`（`3.3.1`）**：`openchamber/native-config/vendor/jsonc-parser/` 未经修改地嵌入 Microsoft `jsonc-parser` `3.3.1`（自本地已安装 `yaml-language-server` 复制，无网络获取），保留其原 **MIT License**（Copyright (c) Microsoft，见 [openchamber/native-config/vendor/jsonc-parser/LICENSE.md](openchamber/native-config/vendor/jsonc-parser/LICENSE.md) 与 [openchamber/native-config/vendor/PROVENANCE.md](openchamber/native-config/vendor/PROVENANCE.md)）。

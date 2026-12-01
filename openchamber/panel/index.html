@@ -1,17 +1,317 @@
 <!doctype html>
-<html lang="zh-CN">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>OMO 配置工作台</title><link rel="stylesheet" href="./panel.css"></head>
+<html lang="zh-CN" data-oc-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OMO-Coworkers 原生配置</title>
+<link rel="stylesheet" href="./panel.css">
+</head>
 <body>
-<div class="shell" id="app">
-  <header><nav aria-label="工作台"><button id="tab-roles" aria-current="page">角色</button><button id="tab-settings">设置</button></nav><span class="target">全局 OMO <span id="reload" class="badge" hidden>待重载</span></span></header>
-  <div id="banner" class="banner" role="status" hidden></div>
-  <div id="roles-view" class="layout"><aside class="sidebar"><input id="role-search" type="search" aria-label="搜索角色" placeholder="搜索角色"><nav id="list" aria-label="角色列表"></nav></aside><main class="detail" id="detail"><p class="muted">正在连接工作台…</p></main></div>
-  <main id="settings-view" class="settings" hidden></main>
-  <footer><span id="status" role="status">正在连接…</span><button id="retry" hidden>重试保存</button><button id="publish" class="primary" disabled>预览发布</button></footer>
-</div>
-<dialog id="picker" aria-labelledby="picker-title"><div class="heading"><h1 id="picker-title">选择模型</h1><button id="picker-close">关闭</button></div><div class="row"><input id="search" type="search" aria-label="搜索模型" placeholder="搜索完整模型 ID"><button id="refresh" aria-label="重新连接模型目录">↻</button></div><small id="cache-status"></small><div id="options"></div></dialog>
-<dialog id="review" aria-labelledby="review-title"><h1 id="review-title">受管 preset 发布预览</h1><div id="diffs"></div><div id="risk"></div><small>增量更新受管 preset 与所列字段，保留其他全局配置。独立资源另行写入，不保证原子整体。写入后仍需手动重载。</small><div class="dialog-actions"><button id="cancel">取消</button><button id="confirm" class="primary">确认发布</button></div></dialog>
-<dialog id="data-dialog" aria-labelledby="data-title"><h1 id="data-title"></h1><pre id="data-text"></pre><div class="dialog-actions"><button id="data-close">取消</button><button id="data-confirm" class="primary" hidden>确认</button></div></dialog>
-<dialog id="import-dialog" aria-labelledby="import-title"><h1 id="import-title">导入原生文件文本</h1><label for="import-text">粘贴 OMO JSON / JSONC 原文（最多 50 KB）</label><textarea id="import-text" rows="10"></textarea><small>只替换私有草稿，不发布；独立设置保留。旧版工作台自定义备份不转换。</small><p id="import-error" role="alert"></p><div class="dialog-actions"><button id="import-close">取消</button><button id="import-confirm" class="primary">检查并导入</button></div></dialog>
+<main class="oc-shell" id="app">
+  <header class="oc-panel-header">
+    <div class="oc-title-group">
+      <div class="oc-title-row">
+        <h1 class="oc-title">OMO-Coworkers 原生配置</h1>
+        <span id="draft-status-badge" class="oc-badge" data-tone="success" role="status" aria-live="polite">正在读取草稿…</span>
+        <span id="host-mode-badge" class="oc-badge">浅色主题</span>
+      </div>
+      <p class="oc-subtitle">编辑私有 JSONC 草稿，经发布预览与服务端确认清单后再受控写入目标配置。</p>
+    </div>
+    <div class="oc-tabs" role="tablist" aria-label="工作台视图">
+      <button id="tab-roles" type="button" class="oc-tab" role="tab" aria-selected="true" aria-controls="view-roles">角色与配置</button>
+      <button id="tab-settings" type="button" class="oc-tab" role="tab" aria-selected="false" aria-controls="view-settings" tabindex="-1">设置与发布 <span id="settings-badge" class="oc-badge" data-tone="warning">待预览</span></button>
+    </div>
+  </header>
+
+  <section id="context-bar" class="oc-context-bar" data-mobile-open="false" aria-label="工作区上下文与草稿操作">
+    <button id="ctx-tools-toggle" type="button" class="oc-ctx-mobile-toggle" aria-expanded="false" aria-controls="context-body">
+      <span class="oc-row">工作区目录与草稿工具 <span id="ctx-tools-count" class="oc-badge oc-ctx-count">6 项</span></span>
+      <span class="oc-small oc-muted" id="ctx-tools-state">展开 ▾</span>
+    </button>
+    <div id="context-body" class="oc-context-body">
+      <div class="oc-context-path">
+        <label class="oc-badge" for="ctx-dir-input" title="CLI 目录探测作用域">目录</label>
+        <input id="ctx-dir-input" class="oc-input" type="text" aria-label="工作区目录" spellcheck="false" autocomplete="off">
+        <button id="ctx-apply-btn" type="button" class="oc-btn oc-btn-xs">应用目录</button>
+      </div>
+      <div class="oc-context-actions">
+        <button id="catalog-refresh-btn" type="button" class="oc-btn oc-btn-xs" title="60s 内存缓存 / 18s 超时 / 1MiB 上限">刷新建议 (60s 缓存)</button>
+        <button id="open-raw-btn" type="button" class="oc-btn oc-btn-xs">原始 JSONC</button>
+        <button id="open-diag-btn" type="button" class="oc-btn oc-btn-xs">诊断溯源</button>
+        <button id="import-native-btn" type="button" class="oc-btn oc-btn-xs">导入原生</button>
+        <button id="reset-defaults-btn" type="button" class="oc-btn oc-btn-xs">重置默认</button>
+      </div>
+    </div>
+  </section>
+
+  <div id="stale-banner" class="oc-banner" data-tone="error" role="alert" hidden>
+    <div class="oc-banner-main">
+      <div id="stale-title" class="oc-banner-title"></div>
+      <div id="stale-body" class="oc-banner-body"></div>
+    </div>
+    <div id="stale-actions" class="oc-banner-actions"></div>
+  </div>
+
+  <div id="global-toast" class="oc-banner" data-tone="info" role="status" aria-live="polite" hidden>
+    <div class="oc-banner-main">
+      <div id="global-toast-title" class="oc-banner-title"></div>
+      <div id="global-toast-body" class="oc-banner-body"></div>
+    </div>
+    <div class="oc-banner-actions oc-toast-actions" id="global-toast-actions"></div>
+    <button id="global-toast-close" type="button" class="oc-btn oc-btn-xs oc-btn-ghost">关闭</button>
+  </div>
+
+  <section id="view-roles" class="oc-workbench" role="tabpanel" aria-labelledby="tab-roles">
+    <div class="oc-mobile-scope">
+      <label class="oc-field-label" for="mobile-scope-select">当前编辑对象</label>
+      <select id="mobile-scope-select" class="oc-input" aria-label="当前编辑对象"></select>
+    </div>
+    <nav id="list" class="oc-rail" aria-label="配置对象导航">
+      <div class="oc-rail-group-label">核心角色 (agents)</div>
+      <div id="rail-agents" class="oc-rail-list"></div>
+      <div class="oc-rail-group-label">外部 ACP (acpAgents)</div>
+      <div id="rail-acp" class="oc-rail-list"></div>
+      <div class="oc-rail-group-label">议会花名册 (council)</div>
+      <div id="rail-council" class="oc-rail-list"></div>
+    </nav>
+    <div id="editor-pane" class="oc-detail"></div>
+  </section>
+
+  <section id="view-settings" class="oc-detail" role="tabpanel" aria-labelledby="tab-settings" hidden>
+    <div class="oc-card">
+      <div class="oc-card-head">
+        <div>
+          <h2 class="oc-card-title">写入目标与行为守卫 <span class="oc-badge">独立于原生 JSONC 预设</span></h2>
+          <p class="oc-card-desc">目标路径仅采信本地服务返回值，界面不自行拼接家目录路径。</p>
+        </div>
+        <span id="settings-target-id" class="oc-badge mono" data-tone="info">targetId: —</span>
+      </div>
+      <div class="oc-card oc-card-elevated oc-switch-row">
+        <div class="oc-field-label-row">
+          <span class="oc-field-label">服务端返回目标路径</span>
+          <span id="settings-target-mode" class="oc-badge" data-tone="info">未绑定目标</span>
+        </div>
+        <div id="settings-target-path" class="oc-target-path mono">—</div>
+        <div class="oc-small oc-muted">来源：打开页面时服务端快照的初始目标；实际发布目标以最近一次预览返回的「本次发布目标」为准，提交的 targetId 与那里展示的同源。</div>
+      </div>
+      <button id="toggle-allow-writes" type="button" class="oc-check" role="switch" aria-checked="false">
+        <span class="oc-switch-track" aria-hidden="true"></span>
+        <span class="oc-check-text">
+          <span class="oc-check-label">允许写入目标配置 <code class="oc-badge">allowGlobalWrites</code></span>
+          <span class="oc-check-desc">关闭时进入只读模式 (READ_ONLY)：可继续编辑私有草稿与生成发布预览，但禁止执行发布写入。</span>
+        </span>
+      </button>
+      <button id="toggle-claude-guard" type="button" class="oc-check" role="switch" aria-checked="false">
+        <span class="oc-switch-track" aria-hidden="true"></span>
+        <span class="oc-check-text">
+          <span class="oc-check-label">启用 Claude 外部代理护栏 <code class="oc-badge">@metadata.claudeGuardEnabled</code></span>
+          <span class="oc-check-desc">仅影响本地护栏行为元数据，不写入 OMO 原生 presets/agents；变更时在预览中单独展示并触发服务端 guardChange 确认。</span>
+        </span>
+      </button>
+    </div>
+
+    <div class="oc-card">
+      <div class="oc-card-head">
+        <div>
+          <h2 class="oc-card-title">语义化发布预览 <span id="preview-state-badge" class="oc-badge" data-tone="warning">尚未生成</span></h2>
+          <p class="oc-card-desc">按 <code>作用域 → 角色/节点 → 字段</code> 聚合差异；明确标出被删除的结构键、<code>extends</code>/<code>marketplace</code> 清除与 Council 花名册移除。</p>
+        </div>
+        <div class="oc-row">
+          <button id="preview-generate-btn" type="button" class="oc-btn oc-btn-primary">生成发布预览</button>
+        </div>
+      </div>
+      <div id="preview-snapshot-notice" class="oc-banner" data-tone="info" hidden>
+        <div class="oc-banner-main">
+          <div class="oc-banner-title">服务端发布预览（固定快照 · 非最新草稿）</div>
+          <div class="oc-banner-body">本次预览展示服务端按固定修订编译的返回结构（<code id="preview-meta-ids">—</code>）。在“角色与配置”页的编辑会同步更新私有草稿，但不伪造实时编译；写入后需手动重载。</div>
+        </div>
+        <div class="oc-banner-actions">
+          <button id="view-pinned-btn" type="button" class="oc-btn oc-btn-xs oc-btn-ghost">查看本次固定原文</button>
+        </div>
+      </div>
+      <div id="preview-target" class="oc-card oc-card-elevated oc-switch-row" hidden>
+        <div class="oc-field-label-row">
+          <span class="oc-field-label">本次发布目标（服务端预览返回 · 与提交的 targetId 同源）</span>
+          <span id="preview-target-mode" class="oc-badge" data-tone="info">—</span>
+        </div>
+        <div id="preview-target-path" class="oc-target-path mono">—</div>
+        <div id="preview-target-facts" class="oc-small oc-muted"></div>
+      </div>
+      <div id="preview-state-text" class="oc-field-hint" hidden></div>
+      <div id="preview-blocker-banner" class="oc-banner" data-tone="error" hidden>
+        <div class="oc-banner-main">
+          <div id="preview-blocker-title" class="oc-banner-title"></div>
+          <div id="preview-blocker-body" class="oc-banner-body"></div>
+        </div>
+        <div id="preview-blocker-actions" class="oc-banner-actions"></div>
+      </div>
+      <div id="preview-diff-container" class="oc-detail" style="gap:10px;"></div>
+      <details class="oc-card oc-card-elevated" id="prompt-resources" style="padding:9px 12px;">
+        <summary class="oc-summary">托管提示词资源检查 (Prompt Resources · 与配置 Diff 隔离)</summary>
+        <div class="oc-detail oc-muted oc-small" id="prompt-resources-body" style="margin-top:8px;gap:6px;">
+          <div>服务端对 <code>oh-my-opencode-slim/*.md</code> 独立校验个人内容保护，不混入角色配置差异列表：</div>
+          <div id="prompt-resource-list" class="oc-detail mono" style="gap:4px;"></div>
+        </div>
+      </details>
+
+      <div class="oc-card oc-card-elevated">
+        <div class="oc-card-head">
+          <div>
+            <h3 class="oc-card-title">服务端要求确认项 (<code>requiredConfirmations</code>)</h3>
+            <p class="oc-card-desc">所有确认键由服务端按当前快照动态下发，默认全部未勾选；未满足或存在阻断时禁止发布。</p>
+          </div>
+          <span id="confirm-progress-badge" class="oc-badge">已确认 0 / 0</span>
+        </div>
+        <div id="confirmations-list" class="oc-detail" style="gap:6px;"></div>
+        <div id="pending-drafts-list" class="oc-pending-list" hidden></div>
+        <div class="oc-row" style="justify-content:space-between;padding-top:4px;">
+          <span id="publish-hint-text" class="oc-field-hint">尚未生成发布预览</span>
+          <button id="publish-exec-btn" type="button" class="oc-btn oc-btn-primary" disabled>发布到目标配置</button>
+        </div>
+      </div>
+
+      <details class="oc-card oc-card-elevated" id="advanced-preview" style="padding:9px 12px;">
+        <summary class="oc-summary">高级：完整原始 changes 与固定原文</summary>
+        <div class="oc-detail" style="margin-top:8px;gap:8px;">
+          <div class="oc-muted oc-small">以下是服务端预览返回的完整 <code>changes</code> 原文（未经界面改写，<code>diffDigest</code> 由服务端计算）；固定原文为生成预览时的私有草稿文本。</div>
+          <pre id="raw-changes-pre" class="oc-pre">—</pre>
+        </div>
+      </details>
+    </div>
+  </section>
+</main>
+
+<dialog id="raw-modal" class="oc-modal" aria-labelledby="raw-modal-title">
+  <div class="oc-modal-head">
+    <div>
+      <h2 id="raw-modal-title" class="oc-card-title">原始 JSONC 草稿</h2>
+      <div id="raw-byte-badge" class="oc-subtitle">0 / 50,000 bytes</div>
+    </div>
+    <button id="raw-close-btn" type="button" class="oc-btn oc-btn-xs oc-btn-ghost">关闭</button>
+  </div>
+  <div class="oc-modal-body">
+    <div class="oc-banner" data-tone="warning">
+      <div class="oc-banner-main">
+        <div class="oc-banner-title">直接编辑原始 JSONC 的注意事项</div>
+        <div class="oc-banner-body">应用原始文本变更会刷新结构化视图，并使此前列表“撤销移除”记录失效。</div>
+      </div>
+    </div>
+    <textarea id="raw-jsonc-textarea" class="oc-textarea" rows="16" spellcheck="false" aria-label="原始 JSONC 文本"></textarea>
+    <div id="raw-error-text" class="oc-banner" data-tone="error" role="alert" hidden>
+      <div class="oc-banner-main">
+        <div class="oc-banner-title">JSONC 语法校验失败</div>
+        <div id="raw-error-msg" class="oc-banner-body"></div>
+      </div>
+    </div>
+  </div>
+  <div class="oc-modal-foot">
+    <span class="oc-small oc-muted">支持 // 与 /* */ 注释及尾随逗号 (parseNative 语法检查)</span>
+    <div class="oc-row">
+      <button id="raw-cancel-btn" type="button" class="oc-btn">取消</button>
+      <button id="raw-apply-btn" type="button" class="oc-btn oc-btn-primary">应用到工作台</button>
+    </div>
+  </div>
+</dialog>
+
+<dialog id="diag-modal" class="oc-modal" aria-labelledby="diag-modal-title">
+  <div class="oc-modal-head">
+    <h2 id="diag-modal-title" class="oc-card-title">CLI 目录探测与原始证据溯源</h2>
+    <button id="diag-close-btn" type="button" class="oc-btn oc-btn-xs oc-btn-ghost">关闭</button>
+  </div>
+  <div class="oc-modal-body">
+    <div class="oc-banner" data-tone="info">
+      <div class="oc-banner-main">
+        <div class="oc-banner-title">已知 CLI 目录机制</div>
+        <div class="oc-banner-body">两条只读 CLI 命令 · 单次 18s 超时 · 1 MiB 输出上限 · 60s / 最多 16 目录内存缓存 · provenance: <code>unverified</code>（目录建议不限制用户保留任意自由文本）。</div>
+      </div>
+    </div>
+    <div class="oc-field">
+      <span class="oc-field-label">原始探测摘要与 Diagnostics</span>
+      <pre id="diag-raw-pre" class="oc-pre">尚未探测</pre>
+    </div>
+    <div class="oc-card oc-card-elevated oc-switch-row">
+      <button id="diag-toggle-logs" type="button" class="oc-check" role="switch" aria-checked="false">
+        <span class="oc-switch-track" aria-hidden="true"></span>
+        <span class="oc-check-text">
+          <span class="oc-check-label">本页诊断元数据 · 30 分钟</span>
+          <span class="oc-check-desc">默认关闭，仅内存：记录请求阶段、状态码与字节数，不记录配置内容、目录参数或凭据；30 分钟后自动清空。</span>
+        </span>
+      </button>
+      <div class="oc-row">
+        <button id="diag-export-btn" type="button" class="oc-btn oc-btn-xs">导出诊断</button>
+        <button id="diag-clear-btn" type="button" class="oc-btn oc-btn-xs oc-btn-ghost">清空</button>
+      </div>
+    </div>
+  </div>
+  <div class="oc-modal-foot">
+    <span class="oc-small oc-muted">即使部分命令成功，诊断异常仍会保留可见以便排查。</span>
+    <button id="diag-ok-btn" type="button" class="oc-btn">关闭</button>
+  </div>
+</dialog>
+
+<dialog id="picker" class="oc-modal" aria-labelledby="picker-title">
+  <div class="oc-modal-head">
+    <h2 id="picker-title" class="oc-card-title">浏览模型目录</h2>
+    <button id="picker-close" type="button" class="oc-btn oc-btn-xs oc-btn-ghost">关闭</button>
+  </div>
+  <div class="oc-modal-body">
+    <div class="oc-list-toolbar">
+      <input id="search" class="oc-input oc-list-filter" type="search" aria-label="筛选目录" placeholder="输入 provider/model 或提供方筛选" autocomplete="off">
+      <button id="refresh" type="button" class="oc-btn oc-btn-xs" title="60s 内存缓存 / 18s 超时 / 1MiB 上限">刷新建议</button>
+    </div>
+    <small id="cache-status" class="oc-field-hint">等待模型目录</small>
+    <div id="options" class="oc-popup-list" role="listbox" aria-label="模型目录"></div>
+  </div>
+  <div class="oc-modal-foot">
+    <span class="oc-small oc-muted">目录建议运行时未验证；选择后仅回填当前字段。</span>
+    <button id="picker-cancel" type="button" class="oc-btn">取消</button>
+  </div>
+</dialog>
+
+<dialog id="data-dialog" class="oc-modal" aria-labelledby="data-title">
+  <div class="oc-modal-head">
+    <h2 id="data-title" class="oc-card-title">文本</h2>
+    <button id="data-close" type="button" class="oc-btn oc-btn-xs oc-btn-ghost">取消</button>
+  </div>
+  <div class="oc-modal-body">
+    <pre id="data-text" class="oc-pre"></pre>
+  </div>
+  <div class="oc-modal-foot">
+    <small id="data-note" class="oc-muted"></small>
+    <button id="data-confirm" type="button" class="oc-btn oc-btn-primary" hidden>确认</button>
+  </div>
+</dialog>
+
+<dialog id="import-dialog" class="oc-modal" aria-labelledby="import-title">
+  <div class="oc-modal-head">
+    <h2 id="import-title" class="oc-card-title">导入原生配置</h2>
+    <button id="import-close" type="button" class="oc-btn oc-btn-xs oc-btn-ghost">取消</button>
+  </div>
+  <div class="oc-modal-body">
+    <div class="oc-banner" data-tone="warning">
+      <div class="oc-banner-main">
+        <div class="oc-banner-title">将替换插件私有草稿原文</div>
+        <div class="oc-banner-body">写入开关与守卫设置保留，不发布；先前的列表“撤销移除”记录与未完成输入将失效。服务端导入只解析当前目标中的 preset 容器为平铺草稿，不会改写全局文件。</div>
+      </div>
+    </div>
+    <div class="oc-field">
+      <span class="oc-field-label">来源一：服务端导入全局原生配置</span>
+      <span class="oc-field-hint">读取服务端绑定目标的原生 JSON/JSONC，解析所选 preset 及其继承链，移除 preset 容器后作为草稿。</span>
+      <div class="oc-row"><button id="import-from-target-btn" type="button" class="oc-btn oc-btn-primary">从目标配置导入为草稿</button></div>
+    </div>
+    <div class="oc-field">
+      <label class="oc-field-label" for="import-text">来源二：粘贴 OMO JSON / JSONC 原文（最多 50 KB）</label>
+      <textarea id="import-text" class="oc-textarea" rows="10" spellcheck="false" placeholder='{"agents":{…}}'></textarea>
+      <p id="import-error" class="oc-field-hint" data-tone="error" role="alert" hidden></p>
+      <div class="oc-row"><button id="import-confirm" type="button" class="oc-btn oc-btn-primary">检查并替换草稿原文</button></div>
+    </div>
+  </div>
+  <div class="oc-modal-foot">
+    <span class="oc-small oc-muted">导入不会发布；发布仍需预览与服务端确认。</span>
+    <button id="import-cancel" type="button" class="oc-btn">取消</button>
+  </div>
+</dialog>
+
 <script type="module" src="./app.js"></script>
-</body></html>
+</body>
+</html>
