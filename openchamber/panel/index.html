@@ -157,12 +157,13 @@
       <div class="oc-card oc-card-elevated">
         <div class="oc-card-head">
           <div>
-            <h3 class="oc-card-title">服务端要求确认项 (<code>requiredConfirmations</code>)</h3>
-            <p class="oc-card-desc">所有确认键由服务端按当前快照动态下发，默认全部未勾选；未满足或存在阻断时禁止发布。</p>
+            <h3 class="oc-card-title">发布前自动检查</h3>
+            <p class="oc-card-desc">生成预览后显示检查结果，无需逐项勾选。写入前服务端会再次检查；存在阻断时无法发布。</p>
           </div>
-          <span id="confirm-progress-badge" class="oc-badge">已确认 0 / 0</span>
+          <span id="confirm-progress-badge" class="oc-badge" role="status">等待预览</span>
         </div>
-        <div id="confirmations-list" class="oc-detail" style="gap:6px;"></div>
+        <div id="confirmations-list" class="oc-detail" style="gap:6px;" aria-label="自动检查结果"></div>
+        <div id="publication-warnings" class="oc-detail oc-publication-warnings" role="note" aria-label="发布提醒" hidden></div>
         <div id="pending-drafts-list" class="oc-pending-list" hidden></div>
         <div class="oc-row" style="justify-content:space-between;padding-top:4px;">
           <span id="publish-hint-text" class="oc-field-hint">尚未生成发布预览</span>

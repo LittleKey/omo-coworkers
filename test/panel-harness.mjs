@@ -143,6 +143,10 @@ export const press = (control, key, init = {}) => control.dispatchEvent(makeEven
 
 export async function readHtml() { return readFile(path.join(panelDir, 'index.html'), 'utf8') }
 
+// The service's machine checks, in the order native-workbench.mjs reports them.
+export const CHECK_CODES = ['sourceValidated', 'candidateCompiled', 'targetBound', 'promptAssetsChecked', 'behaviorReadable', 'recoveryClear', 'writeSwitch']
+export const checksReply = (failed = []) => CHECK_CODES.map(code => ({ code, status: failed.includes(code) ? 'failed' : 'passed' }))
+
 // ---- module loader ----
 const cache = new Map()
 async function loadModule(file, ctx) {
@@ -206,12 +210,25 @@ export async function harness(options = {}) {
   for (const node of Object.values(elements)) node.ownerDocument = document
   const calls = [], timers = [], intervals = [], events = {}, storage = options.storage ?? new Map()
   let directoryListener = null
+  // Host storage bridge (vendor/host.js `host.storage`), backed by a Map. `hostStorage` overrides it:
+  // 'missing' (no bridge at all), 'fail' (every call rejects) or an object of methods to wrap.
+  const hostStore = options.hostStore ?? new Map()
+  const bridge = {
+    get: async key => hostStore.get(key),
+    set: async (key, value) => { hostStore.set(key, structuredClone(value)) },
+    delete: async key => { hostStore.delete(key) },
+    keys: async () => [...hostStore.keys()],
+  }
+  const hostStorage = options.hostStorage === 'missing' ? undefined
+    : options.hostStorage === 'fail' ? Object.fromEntries(['get', 'set', 'delete', 'keys'].map(name => [name, async () => { throw new Error('STORAGE_UNAVAILABLE') }]))
+      : options.hostStorage && typeof options.hostStorage === 'object' ? { ...bridge, ...options.hostStorage } : bridge
   const snapshot = options.snapshot || (() => ({ apiVersion: 5, revision: 1, draft: { text: options.text ?? '{}', hash: 'draft' }, settings: { allowGlobalWrites: true, claudeGuardEnabled: false }, defaults: { text: '{}', hash: 'default' }, writeTarget: { path: '/fixture/omo.json', targetId: 'target' }, blockers: [], capabilities: { publish: true } }))
   const receipt = options.receipt || ((body, revision = 2) => ({ ok: true, revision, draft: { text: body.text, hash: 'saved' }, settings: body.settings }))
   const now = options.now || (() => Date.now())
   const host = {
     onReady: fn => fn({ directory: options.directory ?? '/fixture/project', theme: { mode: 'light' }, surface: 'panel' }),
     onDirectory: fn => { directoryListener = fn },
+    storage: hostStorage,
     serviceRequest: async input => {
       calls.push(input)
       const method = input.method
@@ -251,7 +268,7 @@ export async function harness(options = {}) {
   const lastCall = (method, route) => calls.filter(call => call.method === method && call.path.startsWith(route)).at(-1)
   const patchBodies = () => calls.filter(call => call.method === 'PATCH').map(call => JSON.parse(call.body))
   return {
-    elements, document, calls, timers, intervals, events, storage, host, modules, html,
+    elements, document, calls, timers, intervals, events, storage, host, hostStore, hostStorage, modules, html,
     directoryListener: () => directoryListener,
     flush: async () => { await new Promise(resolve => setImmediate(resolve)) },
     lastCall, patchBodies,
@@ -269,7 +286,11 @@ async function defaultReply({ method, route, url, body, options, snapshot, recei
   if (route === '/workbench/preview') {
     const custom = typeof options.previewReply === 'function' ? await options.previewReply(body) : options.previewReply
     if (custom) return custom
-    return { ok: true, mode: 'publish', previewId: 'preview', revision: body.revision, diffDigest: 'digest', expiresAt: now() + 60000, changes: [{ keys: ['custom', 'x'], kind: 'deleted', before: 1, after: null }], requiredConfirmations: ['wholeFileOverwrite', 'nativeCandidateRoot', 'guardChange'], writeTarget: { targetId: 'target', path: '/fixture/omo.json' }, assets: [{ path: 'guard.json', hash: 'guard', beforeHash: null }, { path: 'notes.md', hash: 'notes-hash', beforeHash: 'notes-hash' }], blockers: [] }
+    // Current service shape: machine checks instead of attestations (requiredConfirmations is empty).
+    return { ok: true, mode: 'publish', previewId: 'preview', revision: body.revision, diffDigest: 'digest', expiresAt: now() + 60000, changes: [{ keys: ['custom', 'x'], kind: 'deleted', before: 1, after: null }], requiredConfirmations: [],
+      checks: CHECK_CODES.map(code => ({ code, status: 'passed' })), warnings: [{ code: 'MANUAL_RELOAD_REQUIRED', message: '写入后需手动重载。' }],
+      target: { path: '/fixture/omo.json', relative: 'omo.json', targetId: 'target', rootId: 'root-1', snapshot: null },
+      writeTarget: { targetId: 'target', path: '/fixture/omo.json' }, assets: [{ path: 'guard.json', hash: 'guard', beforeHash: null }, { path: 'notes.md', hash: 'notes-hash', beforeHash: 'notes-hash' }], blockers: [] }
   }
   if (route === '/workbench/operations' && method === 'POST') {
     if (options.operationReply) return options.operationReply(body)

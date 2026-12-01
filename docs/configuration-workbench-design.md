@@ -1,10 +1,10 @@
 # OMO Coworkers 配置工作台架构与边界（API v5）
 
-本次 `9.2.0` 按确认原型完成配置交互重设计，独立 Oracle 实现复审三项均 PASS；最终离线全套 189 项中 188 项通过、0 失败、1 项可选 Playwright 检查跳过。另有绑定具体源码版本的独立产品浏览器记录。原生配置协议保持不变，本轮未执行安装。
+版本 `9.2.1` 完成宿主存储恢复与自动检查修复，并从默认配置移除通用 `councillor`。发布恢复修复的独立 Oracle 三项 scoped 审查均 PASS，离线全套 204 项中 203 项通过、0 失败、1 项可选 Playwright 检查跳过；后续默认角色调整通过定向测试。API v5 请求外壳与原生配置 schema 保持不变，私有预览格式为 7；未执行安装。
 
 > - **文档状态**：现行单一独立平铺默认配置链 + 受管 `preset` 增量发布工作台架构（工作台 API v5）
-> - **包版本**：`9.2.0`（受管 preset 增量发布与逐字段编辑；`package.json` 引擎要求 `openchamber >= 2.8.0`、`node >= 20`；[`openchamber/native-config/manifest.json`](../openchamber/native-config/manifest.json) 资产兼容声明 `omo: "3.0.8"`、`opencode: "2.4.2"`、`openchamber: "2.8.0"`）
-> - **验证与授权边界**：受管 `preset` 增量发布与重设计界面的独立 Oracle 实质复审三项均 PASS，全套离线测试 **189 项中 188 项通过、0 失败、1 项可选 `WORKBENCH_PLAYWRIGHT` 检查跳过**。版本同步另经包解析与重定位检查；安装与真实运行态仍未验证。
+> - **包版本**：`9.2.1`（受管 preset 增量发布与逐字段编辑；`package.json` 引擎要求 `openchamber >= 2.8.0`、`node >= 20`；[`openchamber/native-config/manifest.json`](../openchamber/native-config/manifest.json) 资产兼容声明 `omo: "3.0.8"`、`opencode: "2.4.2"`、`openchamber: "2.8.0"`）
+> - **验证与授权边界**：本轮独立 Oracle 三项 scoped 审查均 PASS，离线测试 **204 项中 203 项通过、0 失败、1 项可选 `WORKBENCH_PLAYWRIGHT` 检查跳过**；沙箱与官方 SDK 的恢复协议已通过内存父桥验证。真实宿主磁盘持久性、安装与运行态仍未验证。
 
 ---
 
@@ -31,7 +31,7 @@
   - 未完成或非法的字段输入仅保存在页面内存 `fieldDrafts` 中（切换角色、刷新目录或保存冲突时不改写底层 JSON），并在页脚暂停 `预览发布`，直至修正或显式点击 `取消未完成输入`。
 - **工具与发布区分工**：顶部工具区连接工作目录、建议刷新、原始 JSONC、诊断、原生导入与重置；手机可折叠。原文对话框在通过语法检查并手动应用后才保存，导出使用文本弹窗手动复制，不提供自动下载。粘贴导入上限 `50,000` UTF-8 字节并拒绝旧版 `omo-workbench` 备份。
 - **显式替换**：重置从唯一默认文件替换私有草稿；读取全局配置使用 `POST /workbench/import-native`，展平激活继承链与根 `agents`。有效 `marketplace` 激活非空时报 `409 UNSUPPORTED_PRESET_IMPORT` 且不改草稿或全局文件；子链清空激活、未选中预设不阻断。
-- **`设置与发布` 页**：展示实际目标、默认关闭的写入/守卫开关、语义发布差异、独立提示词资源、服务端确认项及高级原始差异。发布审阅嵌在本页，不再另开预览弹窗。诊断对话框的记录开关默认关闭，仅页面内存最多 100 条、30 分钟自动关闭，禁止记录正文、差异值、环境变量和凭据。
+- **`设置与发布` 页**：展示实际目标、默认关闭的写入/守卫开关、语义发布差异、独立提示词资源、只读自动检查、提醒及高级原始差异。发布审阅嵌在本页，不再另开预览弹窗。诊断对话框的记录开关默认关闭，仅页面内存最多 100 条、30 分钟自动关闭，禁止记录正文、差异值、环境变量和凭据。
 
 ### 2.2 响应式与无障碍约束
 
@@ -66,16 +66,16 @@
 - 全新 `native-v1` 仅从内置默认初始化；扩展升级不改写已有草稿；旧版 `workbench-state.json` 仅作只读检测提示，不自动迁移或导入。
 - 高级原文、合法字段修改与两项开关通过 300ms 防抖自动保存（`PATCH /workbench/draft`；文本上限 `50,000` UTF-8 字节，HTTP 请求体上限 `63,000` 字节），支持暂未完成语法的原文落盘，确保关闭 `允许写入全局配置` 时无需先修完语法即可持久化。`重置为内置默认` 与 `导入全局为草稿` 仅替换私有文本，保留开关与并发后新输入。
 
-### 4.2 严格校验、无副作用预览（`format: 6`）与隐私持久化
+### 4.2 严格校验、无副作用预览（`format: 7`）与隐私持久化
 
 - **严格校验**：预览与写盘前通过 `validateSourceText`（拒绝草稿中顶层 `preset`/`presets`，报 `409 SOURCE_PRESET_UNSUPPORTED`）与 [`openchamber/native-config/native-input-validation.mjs`](../openchamber/native-config/native-input-validation.mjs)（结合 [`openchamber/native-config/native-primitives.mjs`](../openchamber/native-config/native-primitives.mjs)）对照随包未修改 [`openchamber/native-config/schema/omo-3.0.8.json`](../openchamber/native-config/schema/omo-3.0.8.json) 分别校验源配置与合并后的候选配置（目标无效报 `409 INVALID_NATIVE_TARGET`），严于运行态宽容加载器并保留受支持未知字段。由于 OMO `3.0.8` 预设 schema 采用 `z4.xor` 互斥联合（空结构化 `{ agents: {} }` 会因同时匹配平铺与结构化分支而被真实 `loadPluginConfig` 与严格校验器共同拒绝），工作台保持严格校验器与 schema 不做放宽：私有自动保存允许 `{}` 或未完成文本，显式导入仍须通过原生校验；二者均不自动补填占位角色，仅在预览与发布阶段 `source.agents` 缺失或为空时快速失败（`409 EMPTY_AGENT_PRESET`，无 WAL）。
-- **无副作用预览与隐私边界**：`POST /workbench/preview`（24 小时有效）不改写草稿或全局文件，仅在响应返回真实 `changes`（`added` / `changed` / `deleted` 与 `["@metadata", "claudeGuardEnabled"]`）、固定目标路径（`.jsonc` > `.json` > 默认 `.jsonc`）、资产哈希与 `READ_ONLY` 阻断标志。**磁盘 `preview.json`（`format: 6`）仅持久化受管源文本与哈希/目标身份元数据，不保存包含无关全局凭据的编译候选、写前全局镜像或 diff**；旧整份覆盖预览在写盘前报 `STALE_PREVIEW` 拒绝。
-- **强制确认集合**：每次发布必须手动勾选全部 6 项基础确认（`managedPresetWrite`、`nativeCandidateRoot`、`defaultManagedHost`、`workPaused`、`overwriteAuthority`、`userConsent`）；当 `claudeGuardEnabled` 与现行 `.omo-coworkers/behavior.json` 不一致时须额外勾选 `guardChange`，从关切开时再加 `guardEnable`。前端仅按服务端返回渲染确认项，不再强加 `wholeFileOverwrite`。
+- **无副作用预览与隐私边界**：`POST /workbench/preview`（24 小时有效）不改写草稿或全局文件，在响应返回真实 `changes`、固定目标路径（`.jsonc` > `.json` > 默认 `.jsonc`）、资产哈希、检查结果及提醒。**磁盘 `preview.json`（`format: 7`）仅持久化受管源文本、哈希/目标身份元数据与有限检查及提醒，不保存包含无关全局凭据的编译候选、写前全局镜像或 diff**；旧格式（含 `format: 6`）在写盘前报 `STALE_PREVIEW` 拒绝。
+- **自动检查与明确发布**：源配置、候选编译、目标、提示词资源、行为设置、待恢复操作及写入开关由服务端检查，页面只读呈现。运行实例绑定、工作是否暂停及手动重载要求作为未验证提醒，护栏变更另行提示。保留写入开关和明确发布动作；`requiredConfirmations` 与提交的 `confirmations` 均为空，不渲染或代填人工声明。旧服务若返回确认清单，页面阻断并要求更新本扩展服务、重新预览。
 
 ### 4.3 写盘顺序、状态未知恢复与安全拒绝
 
-- **锁内内存重编译与非原子写盘**：`POST /workbench/operations` 在私有锁与原生锁内复核最新 `allowGlobalWrites`（关闭即返回 `READ_ONLY`）、`targetId`/文件快照哈希 CAS 与行为修订号，**在内存中重新执行 `compilePreset` 并校验 `candidateHash`、资产、确认项与 `diffDigest`**。先写入 `operation-<id>.json`（`format: 5`，`pending`，上限 `128` 条；幂等台账上限 `4096` 条），再依次：① 补齐缺失的 7 份提示词文件；② 通过 `NativeFilesystem.atomic` 将增量编译后的 JSONC 字节原子写入全局 `.jsonc`/`.json`（物理原子写盘，语义上保留未声明配置）；③ 必要时经 `behavior.lock` 更新 `.omo-coworkers/behavior.json`。**三者非原子整体**，中途异常转入 `unknown`（`RECOVERY_REQUIRED`）。
-- **句柄清除与仅查询恢复**：面板发送发布前将 `operationId` 存入 `localStorage`（`omo-workbench-pending-operation-v5`），仅在收到服务端对有限 pre-WAL 拒收（含 `SOURCE_PRESET_UNSUPPORTED`、`EMPTY_AGENT_PRESET`、`ROOT_AGENT_OVERRIDES`、`INVALID_NATIVE_TARGET` 等且核实操作文件尚未生成）返回的 `error.disposition.operationStarted === false` 时清除句柄并要求重新预览；超时、断连、404 或无明确未开始凭据时（含升级前已入账的 `format: 5` 操作）保留句柄并锁定发布，仅允许 `GET /workbench/operations/:id` 经哈希收敛为 `applied` 或 `conflict`（不自动重试、不重放、不覆盖第三方改动）。
+- **锁内内存重编译与非原子写盘**：`POST /workbench/operations` 在私有锁与原生锁内复核最新 `allowGlobalWrites`（关闭即返回 `READ_ONLY`）、`targetId`/文件快照哈希 CAS 与行为修订号，**在内存中重新执行 `compilePreset`，复核检查结果、提醒、`candidateHash`、资产与 `diffDigest`**。先写入 `operation-<id>.json`（`format: 5`，`pending`，上限 `128` 条；幂等台账上限 `4096` 条），再依次：① 补齐缺失的 7 份提示词文件；② 通过 `NativeFilesystem.atomic` 将增量编译后的 JSONC 字节原子写入全局 `.jsonc`/`.json`；③ 必要时经 `behavior.lock` 更新 `.omo-coworkers/behavior.json`。**三者非原子整体**，中途异常转入 `unknown`（`RECOVERY_REQUIRED`）。
+- **句柄清除与仅查询恢复**：面板通过 `host.storage` 默认实例作用域先保存每操作独立键，值仅含格式号、编号及修订号；存储失败不发请求，首次恢复列表未读完或读取失败时也不发布。`recovery.js` 仅尽力读取旧 `localStorage` 裸编号/JSON 记录。已确认 `applied` 或服务端明确 `operationStarted === false` 后，只删除本条仍匹配编号的记录；不同页面的其他记录保留。超时、断连、404 或结果不明时保留句柄并阻断新发布，仅按原编号 GET 查询，不重发、不覆盖第三方改动；旧 `format: 5` 台账保持可查询。宿主存储仅提供客户端恢复索引，服务端日志仍是发布状态权威。
 - **安全拒绝非写入器**：所有已退役 v3/v4 路由及 `POST /workbench/operations/:id/restore` 均返回 HTTP `410 API_RETIRED`，存在未解决旧版 `.omo-coworkers/{journal,manager-journal}.json` 时返回 `LEGACY_RECOVERY_REQUIRED`——**两者均属纯安全拒绝，不执行写入、回滚或迁移**。
 
 ---
@@ -91,4 +91,4 @@
 ## 6. 非本版范围与待验证外部边界
 
 - **非本版范围**：多方案市场管理、私有草稿内维护多预设、扩展主动迁移或删除全局根 `agents`、项目级 OMO 覆盖合并、自动写前备份/浏览器下载、`restore` 自动回滚、`hotApply` 热刷新、自动重载/重启外部 OpenCode 进程、`writer` 运行时提示词改写。
-- **待验证外部边界**：安装后行为、真实 OpenChamber 宿主权限/加载、真实 `opencode` CLI 与 `magpie` 模型目录返回、`claude-agent-acp` / `agy` 本机 `PATH` 可用性、Claude 默认 `ANTHROPIC_MODEL` / `CLAUDE_CODE_EFFORT_LEVEL` 端点兼容、`observer` 视觉输入、手动重载生效及实机双端视觉均尚待核验。全套中的可选 CSS 检查因未提供 `WORKBENCH_PLAYWRIGHT` 跳过，未自动安装浏览器；本轮另行使用已有 Chromium 验证真实产品 iframe 与官方 SDK，API 为内存夹具。物理 IME、原生 200% 缩放、完整屏幕阅读器与真实多标签客户端仍未验证。
+- **待验证外部边界**：安装后行为、真实 OpenChamber 宿主权限/加载、真实 `opencode` CLI 与 `magpie` 模型目录返回、`claude-agent-acp` / `agy` 本机 `PATH` 可用性、Claude 默认 `ANTHROPIC_MODEL` / `CLAUDE_CODE_EFFORT_LEVEL` 端点兼容、`observer` 视觉输入、手动重载生效及实机双端视觉均尚待核验。已发布 `9.2.0` 的历史全套中，可选 CSS 检查因未提供 `WORKBENCH_PLAYWRIGHT` 跳过；历史独立 Chromium 验证使用真实产品 iframe、官方 SDK 与内存 API 夹具。这些记录不覆盖本轮修复。本轮未安装浏览器，物理 IME、原生 200% 缩放、完整屏幕阅读器与真实多标签客户端仍未验证。

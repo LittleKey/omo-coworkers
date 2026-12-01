@@ -19,7 +19,7 @@ const council = { default_preset: 'default', presets: { default: {
 
 test('native default has complete ordinary roles and approved critical invariants', () => {
   assert.deepEqual(Object.keys(config.agents).sort(), ['orchestrator', 'explorer', 'oracle', 'designer', 'fixer',
-    'observer', 'council', 'councillor', 'document-writer', 'lark-operator'].sort());
+    'observer', 'council', 'document-writer', 'lark-operator'].sort());
   for (const agent of Object.values(config.agents)) {
     assert.equal(typeof agent.model, 'string');
     assert.equal(typeof agent.variant, 'string');
@@ -31,7 +31,7 @@ test('native default has complete ordinary roles and approved critical invariant
   assert.deepEqual(config.council, council);
   assert.equal(config.agents.oracle.model, 'magpie/auto/gpt-6-astra');
   assert.equal(config.agents.oracle.variant, 'xhigh');
-  assert.equal(config.agents.councillor.model, 'openai/gpt-6-astra');
+  assert.equal(Object.hasOwn(config.agents, 'councillor'), false);
 });
 
 test('ACP defaults contain only portable native connection, bounded env and exact managed prompts', () => {

@@ -132,10 +132,13 @@ test('preview preserves unrelated global fields; publication uses pinned increme
   save(wb, text);
   const { p, request } = preview(wb);
   assert.ok(!p.changes.some(c => c.keys[0] === 'old_unknown'));
-  assert.ok(p.requiredConfirmations.includes('managedPresetWrite'));
-  assert.ok(!p.requiredConfirmations.includes('wholeFileOverwrite'));
+  // No attestation list: the preview reports machine checks the service runs itself.
+  assert.deepEqual(p.requiredConfirmations, []);
+  assert.ok(p.checks.every(item => item.status === 'passed'));
   assert.equal(fs.readFileSync(file, 'utf8'), '{"old_unknown":{"secret":"remove"}}');
-  rejects(() => wb.operation({ ...request, confirmations: request.confirmations.filter(c => c !== 'managedPresetWrite') }), 'CONFIRMATION_REQUIRED');
+  // Any echoed attestation (old client format) is refused before the WAL.
+  rejects(() => wb.operation({ ...request, confirmations: ['managedPresetWrite'] }), 'CONFIRMATION_REQUIRED');
+  assert.equal(wb.load(`operation-${request.operationId}.json`), null);
   // Late autosave cannot change the already reviewed publication bytes.
   save(wb, '{"agents":{"oracle":{"model":"fixture/late"}},"future_native_key":"late"}');
   assert.equal(wb.operation(request).operation.state, 'applied');
@@ -144,7 +147,7 @@ test('preview preserves unrelated global fields; publication uses pinned increme
   assert.equal(parse(published).old_unknown.secret, 'remove');
   assert.deepEqual([...parse(published).future_native_key], ['*', '!x', '*']);
   assert.equal(wb.snapshot().draft.text, '{"agents":{"oracle":{"model":"fixture/late"}},"future_native_key":"late"}');
-  assert.equal(preview(wb).p.requiredConfirmations.includes('managedPresetWrite'), true);
+  assert.deepEqual(preview(wb).p.requiredConfirmations, []);
 });
 
 test('JSONC takes precedence over JSON and ignored JSON is never overwritten', () => {
@@ -216,16 +219,29 @@ test('personal/opposite immutable prompt assets block preview', () => {
   rejects(() => preview(wb), 'PERSONAL_CONTENT_BLOCKED');
 });
 
-test('guard stays outside native text and enabling requires explicit preview confirmation', () => {
+test('guard stays outside native text; enabling it is a listed reminder applied only when that preview is published', () => {
   const { wb, root, file } = fixture();
   save(wb, minimal, { settings: { ...settings, claudeGuardEnabled: true } });
   const { p, request } = preview(wb);
-  assert.ok(p.requiredConfirmations.includes('guardEnable'));
+  assert.deepEqual(p.requiredConfirmations, []);
+  // The guard change is a reminder the service cannot verify for the user, not a checkbox.
+  assert.ok(p.warnings.some(item => item.code === 'GUARD_ENABLE'));
+  assert.ok(p.changes.some(c => c.keys.join('/') === '@metadata/claudeGuardEnabled' && c.kind === 'changed' && c.after === true));
   assert.equal(readBehaviorSettings({ root }).claudeGuardEnabled, false);
-  rejects(() => wb.operation({ ...request, confirmations: request.confirmations.filter(item => item !== 'guardEnable') }), 'CONFIRMATION_REQUIRED');
+  // Echoing the old attestation key is refused like any other attestation.
+  rejects(() => wb.operation({ ...request, confirmations: ['guardEnable'] }), 'CONFIRMATION_REQUIRED');
+  assert.equal(wb.load(`operation-${request.operationId}.json`), null);
+  assert.equal(readBehaviorSettings({ root }).claudeGuardEnabled, false);
   assert.equal(wb.operation(request).operation.state, 'applied');
   assert.equal(readBehaviorSettings({ root }).claudeGuardEnabled, true);
   assert.equal(parse(fs.readFileSync(file, 'utf8')).preset, 'omo-coworkers');
+  // Turning it off again is the mirror image: reminder, no checkbox, applied on publish.
+  save(wb, minimal, { settings: { ...settings, claudeGuardEnabled: false } });
+  const off = preview(wb);
+  assert.ok(off.p.warnings.some(item => item.code === 'GUARD_DISABLE'));
+  assert.deepEqual(off.p.requiredConfirmations, []);
+  assert.equal(wb.operation(off.request).operation.state, 'applied');
+  assert.equal(readBehaviorSettings({ root }).claudeGuardEnabled, false);
 });
 
 test('reviewed bytes/effects/assets cannot change between persisted preview and WAL', () => {

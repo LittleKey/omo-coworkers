@@ -1,16 +1,16 @@
-# 默认配置确认清单与权威边界（9.2.0 · 受管 Preset 增量发布 / API v5）
+# 默认配置确认清单与权威边界（9.2.1 · 受管 Preset 增量发布 / API v5）
 
-本次 UI 重设计未修改默认 JSON、角色授权或提示词资源。v9.2.0 已通过独立 Oracle 实现复审与隔离产品浏览器验证，最终离线全套 189 项中 188 项通过、0 失败、1 项可选检查跳过。
+发布恢复修复已通过独立审查及沙箱协议验证，离线全套 204 项中 203 项通过、0 失败、1 项可选检查跳过；随后按用户要求从默认 JSON 移除通用 `councillor`，默认配置定向测试 4/4 通过。既有私有草稿与全局配置未随此调整自动改写，未执行安装。
 
-> - **唯一默认配置数据源**：[`openchamber/native-config/defaults/oh-my-opencode-slim.json`](../openchamber/native-config/defaults/oh-my-opencode-slim.json)（独立平铺默认配置，整合全部 10 个普通角色模型/等级/技能/MCP、2 个便携 ACP 代理含 `claude` 五项便携 `env`、`disabled_agents: []`、`council.presets.default` 双席位映射及角色描述/路由字段；发布时由 [`openchamber/native-config/native-preset.mjs`](../openchamber/native-config/native-preset.mjs) 编译入受管 `presets["omo-coworkers"]` 并增量合并显式根配置）。
+> - **唯一默认配置数据源**：[`openchamber/native-config/defaults/oh-my-opencode-slim.json`](../openchamber/native-config/defaults/oh-my-opencode-slim.json)（独立平铺默认配置，整合 9 个普通角色模型/等级/技能/MCP、2 个便携 ACP 代理含 `claude` 五项便携 `env`、`disabled_agents: []`、`council.presets.default` 双席位映射及角色描述/路由字段；发布时由 [`openchamber/native-config/native-preset.mjs`](../openchamber/native-config/native-preset.mjs) 编译入受管 `presets["omo-coworkers"]` 并增量合并显式根配置）。
 > - **独立冻结资产与外部守卫**：7 份活动提示词文件由 [`openchamber/native-config/manifest.json`](../openchamber/native-config/manifest.json)（`version = "7.0.0"`，仅包含 `format`、`version`、`compatibility` 与 `prompts`）管理；`claudeGuardEnabled` 与固定 `writerTransformEnabled: false` 独立写入 `.omo-coworkers/behavior.json`。
-> - **状态与未验证声明**：受管 `preset` 增量发布、默认配置与重设计界面的独立 Oracle 实质复审三项均 PASS；当前工作树最终全套离线测试 **189 项中 188 项通过、0 失败、1 项可选 `WORKBENCH_PLAYWRIGHT` 检查跳过**，包含包解析与重定位检查。独立浏览器使用真实产品 iframe、官方 SDK 与内存 API 夹具；真实安装、宿主、CLI/远端模型、`claude-agent-acp`/`agy` `PATH`、`claude-opus-5-5`/`xhigh` 端点、`observer` 视觉输入、重载及实机视觉仍待核验。`manifest.json` 资产兼容声明：`omo@3.0.8`、`opencode@2.4.2`、`openchamber@2.8.0`（`package.json` 引擎要求 `openchamber >= 2.8.0`、`node >= 20`）。
+> - **状态与未验证声明**：当前独立 Oracle 三项 scoped 审查均 PASS，离线全套 **204 项中 203 项通过、0 失败、1 项可选 `WORKBENCH_PLAYWRIGHT` 检查跳过**，包含包解析与重定位检查。本轮未改动默认 JSON；沙箱浏览器使用真实产品 iframe、官方 SDK 与内存 API/存储父桥。真实宿主磁盘持久性、安装、CLI/远端模型、`claude-agent-acp`/`agy` `PATH`、`claude-opus-5-5`/`xhigh` 端点、`observer` 视觉输入、重载及实机视觉仍待核验。`manifest.json` 资产兼容声明：`omo@3.0.8`、`opencode@2.4.2`、`openchamber@2.8.0`（`package.json` 引擎要求 `openchamber >= 2.8.0`、`node >= 20`）。
 
 ---
 
 ## 1. 角色模型、思考等级与启停默认
 
-现行唯一默认文件 [`openchamber/native-config/defaults/oh-my-opencode-slim.json`](../openchamber/native-config/defaults/oh-my-opencode-slim.json) 定义以下 10 个普通角色（`agents.*`）与 2 个 ACP 包装层角色（`acpAgents.*`），并显式设置 **`disabled_agents: []`**（`agents.*` 在发布时写入受管 `presets["omo-coworkers"].agents` 并切换根 `preset: "omo-coworkers"`）：
+现行唯一默认文件 [`openchamber/native-config/defaults/oh-my-opencode-slim.json`](../openchamber/native-config/defaults/oh-my-opencode-slim.json) 定义以下 9 个普通角色（`agents.*`）与 2 个 ACP 包装层角色（`acpAgents.*`），并显式设置 **`disabled_agents: []`**（`agents.*` 在发布时写入受管 `presets["omo-coworkers"].agents` 并切换根 `preset: "omo-coworkers"`）。默认文件不再定义通用 `councillor` 角色，Council 双席位配置保留。
 
 | 编号 | 角色 ID | 类别与保护边界 | 默认 `model` / `wrapperModel` | 默认 `variant` | 确认说明与例外 |
 |---|---|---|---|---|---|
@@ -21,7 +21,6 @@
 | `M05` | `fixer` | 普通角色 | `magpie/auto/gpt-6.1-sol` | `low` | 按默认配置确认 |
 | `M06` | `observer` | 普通角色 | `magpie/auto/gpt-6.1-terra` | `medium` | `disabled_agents: []` 下新草稿默认启用；未实测该模型视觉输入 |
 | `M07` | `council` | 普通角色 | `magpie/auto/gpt-6.1-sol` | `xhigh` | 与 `council.presets.default` 席位映射独立 |
-| `M08` | `councillor` | 普通角色（受保护核心） | `openai/gpt-6-astra` | `xhigh` | **已确认例外**：不从 `council` 席位反推，保留 `openai/gpt-6-astra`；受保护不可停用 |
 | `M09` | `document-writer` | 普通角色 | `magpie/auto/gemini-4-hydrogen` | `high` | 对应单一源提示词 `document-writer.md` |
 | `M10` | `lark-operator` | 普通角色 | `magpie/auto/glm-5.3-flash` | `max` | 承担独立飞书平台操作 |
 | `M11` | `claude` | ACP 代理（包装层） | `wrapperModel`: `magpie/auto/gpt-6.1-terra` | **原生不支持** | 见第 2 节原生隔离说明 |
@@ -101,7 +100,6 @@
 | `S05` | `agents.fixer` | `skills`: `["use-modern-go"]` · `mcps`: `[]` |
 | `S06` | `agents.observer` | `skills`: `[]` · `mcps`: `[]` |
 | `S07` | `agents.council` | `skills`: `[]` · `mcps`: `[]` |
-| `S08` | `agents.councillor` | 省略 `skills` / `mcps`（不显式配置） |
 | `S09` | `agents.document-writer` | `skills`: `["maintaining-product-engineering-docs", "domain-modeling", "lark-doc", "lark-markdown", "lark-sheets", "lark-base", "lark-slides", "lark-drive", "lark-wiki", "lark-whiteboard", "lark-shared", "yogo-products"]` · `mcps`: `[]` |
 | `S10` | `agents.lark-operator` | `skills`: 24 项 `lark-*` + `designing-work-loops` + `managing-lark-project-folder` + `yogo-products`（共 27 项） · `mcps`: `[]` |
 | `K01` | `council.default_preset` | `"default"` |
@@ -112,7 +110,7 @@
 
 ## 6. 工作台开关、随包 Skills 与生效边界
 
-1. **安全开关默认**：`metadata.settings.allowGlobalWrites` 默认 **`false`**（仅开启并勾选服务端返回的 `managedPresetWrite` 等 6 项基础确认，且根 `agents` 与受管预设经保守比对证明相同或兼容后增量写入全局；无法证明兼容或存在冲突时拒绝并保持根配置原样）；`metadata.settings.claudeGuardEnabled` 默认 **`false`**（安装后实际状态在核实前视为 `unknown`，从关切开须勾选 `guardChange` 与 `guardEnable`）；独立 `.omo-coworkers/behavior.json` 固定写入 **`writerTransformEnabled: false`**（旧版 `writer` 运行时转换及 `OMO_COWORKERS_ENABLE_WRITER_ROLE` 已移除且不再执行）。
+1. **安全开关默认**：`metadata.settings.allowGlobalWrites` 默认 **`false`**（开启后，服务端自动检查通过且用户明确发布固定预览，才增量写入全局；根 `agents` 与受管预设无法证明兼容或存在冲突时，拒绝并保持根配置原样，无需逐项勾选）；`metadata.settings.claudeGuardEnabled` 默认 **`false`**（安装后实际状态在核实前视为 `unknown`，变更在预览中提醒，随明确发布应用）；独立 `.omo-coworkers/behavior.json` 固定写入 **`writerTransformEnabled: false`**（旧版 `writer` 运行时转换及 `OMO_COWORKERS_ENABLE_WRITER_ROLE` 已移除且不再执行）。
 2. **不设定未显式配置的运行态开关**：默认 JSON 不设置 `liveConfigRefresh`、`presetRouting`、`sidebar` 等运行态刷新/消费开关，工作台 `hotApply` 恒为 `false`，写盘后须手动重载 OpenCode。
 3. **随包 Skills（`package.json` `"skills": "skills"`）**：包内随附 [`maintaining-product-engineering-docs`](../skills/maintaining-product-engineering-docs/SKILL.md)、[`domain-modeling`](../skills/domain-modeling/SKILL.md) 与 [`humanizer`](../skills/humanizer/SKILL.md)；外部 Lark 及项目级 Skills 不随包捆绑。
 4. **严格输入校验与不完整兼容**：[`openchamber/native-config/native-input-validation.mjs`](../openchamber/native-config/native-input-validation.mjs) 对源文本与增量合并后的候选配置分别执行固定 `omo-3.0.8.json` schema 与语义校验，有意严于 OMO 宽容加载器预处理（例如拒绝已移除的 `council` 成员键 `master` 及非法字段类型），不宣称未来版本兼容或运行态可用。由于 OMO `3.0.8` 预设 schema 采用 `z4.xor` 互斥联合（空结构化 `{ agents: {} }` 会同时匹配平铺与结构化分支而被真实 `loadPluginConfig` 与严格校验器共同拒绝），工作台保持严格校验器与 schema 不做放宽：私有自动保存允许 `{}` 或未完成文本，显式导入仍须通过原生校验；二者均不自动补填占位角色，仅在预览与发布阶段 `source.agents` 缺失或为空时在无 WAL 写入前拦截（`409 EMPTY_AGENT_PRESET`）。

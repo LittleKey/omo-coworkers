@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createService } from '../openchamber/service/main.mjs';
 
-test('v5 explicit native import preserves ACP native fields and managed preset publication consent', async () => {
+test('v5 explicit native import preserves ACP native fields; managed preset publication is gated by machine checks, not attestations', async () => {
   const base = path.resolve('.opencode/work/workbench-fixtures');
   fs.mkdirSync(base, { recursive: true, mode: 0o700 });
   const root = fs.mkdtempSync(path.join(base, 'acp-http-'));
@@ -36,13 +36,20 @@ test('v5 explicit native import preserves ACP native fields and managed preset p
     const previewResponse = await call('/workbench/preview',{revision:2,mode:'publish'});
     assert.equal(previewResponse.status,200);
     const preview = previewResponse.body;
-    assert.ok(preview.requiredConfirmations.includes('managedPresetWrite'));
-    assert.equal(preview.requiredConfirmations.includes('wholeFileOverwrite'), false);
+    // No attestation list: the service reports the checks it executed itself.
+    assert.deepEqual(preview.requiredConfirmations, []);
+    assert.deepEqual(preview.checks.map(item => [item.code, item.status]), [
+      ['sourceValidated', 'passed'], ['candidateCompiled', 'passed'], ['targetBound', 'passed'], ['promptAssetsChecked', 'passed'],
+      ['behaviorReadable', 'passed'], ['recoveryClear', 'passed'], ['writeSwitch', 'passed']]);
+    assert.deepEqual(preview.blockers, []);
+    assert.ok(preview.warnings.some(item => item.code === 'MANUAL_RELOAD_REQUIRED'));
     assert.equal(JSON.stringify(preview).includes('fixture-secret'),false);
     const request = { operationId:'http_operation_1',previewId:preview.previewId,revision:2,
       diffDigest:preview.diffDigest,targetId:preview.writeTarget.targetId,confirmations:[] };
-    assert.equal((await call('/workbench/operations',request)).status,409);
-    request.confirmations=preview.requiredConfirmations;
+    // A client built for the old attestation format is refused before the WAL.
+    const legacy = await call('/workbench/operations',{...request,confirmations:['managedPresetWrite']});
+    assert.equal(legacy.status,409); assert.equal(legacy.body.error.code,'CONFIRMATION_REQUIRED');
+    assert.deepEqual(legacy.body.error.disposition,{operationStarted:false});
     const applied=await call('/workbench/operations',request);
     assert.equal(applied.body.operation.state,'applied');
     assert.equal(applied.body.operation.runtime,'pending');

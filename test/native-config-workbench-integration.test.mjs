@@ -40,7 +40,7 @@ test('mocked fixed CLI → real service/models → panel opaque modelId', async 
   }
 });
 
-test('actual authenticated v5 HTTP source autosave → incremental preset preview → confirmation → readback', async () => {
+test('actual authenticated v5 HTTP source autosave → incremental preset preview → machine checks → readback', async () => {
   const root = directory(), dataDir = directory(), token = 'integration-token-16';
   const file = path.join(root, 'oh-my-opencode-slim.jsonc');
   const before = '{"preset":"team.v1","presets":{"team.v1":{"oracle":{"model":"user/model"}}},"unmanaged":{"secret":"preserve"}}';
@@ -71,16 +71,20 @@ test('actual authenticated v5 HTTP source autosave → incremental preset previe
     const preview = (await call('POST', '/workbench/preview', { revision: 1, mode: 'publish' })).value;
     assert.ok(preview.changes.some(c => c.keys[0] === 'presets' && c.keys[1] === 'omo-coworkers' && c.kind === 'added'));
     assert.ok(!preview.changes.some(c => c.keys[0] === 'presets' && c.keys[1] === 'team.v1'));
-    assert.ok(preview.requiredConfirmations.includes('managedPresetWrite'));
+    // Publication is gated by the service's own machine checks; no attestation list is issued.
+    assert.deepEqual(preview.requiredConfirmations, []);
+    assert.ok(preview.checks.every(item => item.status === 'passed'));
+    assert.deepEqual(preview.blockers, []);
+    assert.deepEqual(preview.checks.map(item => item.code), ['sourceValidated', 'candidateCompiled', 'targetBound', 'promptAssetsChecked', 'behaviorReadable', 'recoveryClear', 'writeSwitch']);
     assert.ok(preview.assets.some(c => c.path.endsWith('oracle_append.md')));
     assert.equal(fs.readFileSync(file, 'utf8'), before);
     const request = { operationId: 'integration_operation', previewId: preview.previewId,
       revision: 1, diffDigest: preview.diffDigest, targetId: preview.writeTarget.targetId,
       confirmations: [] };
-    const denied = await call('POST', '/workbench/operations', request);
+    const denied = await call('POST', '/workbench/operations', { ...request, confirmations: ['managedPresetWrite'] });
     assert.equal(denied.status, 409);
+    assert.equal(denied.value.error.code, 'CONFIRMATION_REQUIRED');
     assert.deepEqual(denied.value.error.disposition, { operationStarted: false });
-    request.confirmations = preview.requiredConfirmations;
     const applied = await call('POST', '/workbench/operations', request);
     assert.equal(applied.status, 200);
     assert.equal(applied.value.operation.state, 'applied');

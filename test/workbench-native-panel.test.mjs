@@ -37,9 +37,11 @@ test('reset/import serialize behind saves, retain late edits/settings and retry 
 
 // ---- DOM / handler tests against the restored prototype panel (test/panel-harness.mjs loads the real modules) ----
 import { readFile } from 'node:fs/promises'
-import { harness, button, buttons, content, byClass, byTag, byText, makeEvent, setValue, press, sameNode, absentNode } from './panel-harness.mjs'
+import { harness, button, buttons, content, byClass, byTag, byText, makeEvent, setValue, press, sameNode, absentNode, CHECK_CODES, checksReply } from './panel-harness.mjs'
 
+// The legacy shared record lived in window.localStorage; every publish now gets its own key in the host storage.
 const KEY = 'omo-workbench-pending-operation-v5'
+const PREFIX = `${KEY}:`
 const draftText = '// keep comment\n{"agents":{"designer":{"model":"custom/a","variant":"manual","skills":["*"],"mcps":[]}},"secret":"SECRETMODEL","custom":{"x":1},}'
 const defaultsText = await readFile(new URL('../openchamber/native-config/defaults/oh-my-opencode-slim.json', import.meta.url), 'utf8')
 const toastTitle = a => a.$('global-toast-title').textContent
@@ -48,9 +50,21 @@ const toastAction = (a, label) => button(a.$('global-toast-actions'), label)
 const posts = (a, route) => a.calls.filter(c => c.method === 'POST' && c.path === route)
 const gets = (a, route) => a.calls.filter(c => c.method === 'GET' && c.path.startsWith(route))
 const openCombo = (a, id) => { a.$(id).click(); return byClass(a.$(`${id}-listbox`), 'oc-option').map(node => content(node.children[0].children[0])) }
-const confirmKeys = a => byClass(a.$('confirmations-list'), 'oc-check').map(node => node.attributes['data-key'])
+const checkCodes = a => byClass(a.$('confirmations-list'), 'oc-row').filter(node => node.attributes['data-check']).map(node => node.attributes['data-check'])
+const warningCodes = a => byClass(a.$('publication-warnings'), 'oc-row').filter(node => node.attributes['data-warning']).map(node => node.attributes['data-warning'])
+const handleIds = a => byClass(a.$('publication-warnings'), 'oc-row').filter(node => node.attributes['data-operation']).map(node => node.attributes['data-operation'])
+// Durable handles are the keys under PREFIX in the host storage (nothing else may be written there).
+const handles = a => [...a.hostStore.entries()].filter(([key]) => key.startsWith(PREFIX))
+// A sandboxed panel: every window.localStorage access throws.
+const denied = () => ({ getItem: () => { throw new Error('The operation is insecure.') }, setItem: () => { throw new Error('The operation is insecure.') }, removeItem: () => { throw new Error('The operation is insecure.') } })
+const tick = (rounds = 3) => new Promise(resolve => { let left = rounds; const step = () => (left -= 1) > 0 ? setImmediate(step) : resolve(); setImmediate(step) })
+const appliedReply = body => ({ ok: true, operation: { operationId: body.operationId, revision: body.revision, state: 'applied', runtime: 'pending', code: null } })
+const appliedFor = id => ({ ok: true, operation: { operationId: id, revision: 1, state: 'applied', runtime: 'pending', code: null } })
+const unknownReply = id => ({ ok: true, operation: { operationId: id, revision: 1, state: 'unknown', runtime: 'pending', code: null } })
 const previewOk = (body, extra = {}) => ({ ok: true, previewId: 'preview', revision: body.revision, diffDigest: 'digest', expiresAt: Date.now() + 60000,
-  changes: [{ keys: ['custom', 'x'], kind: 'deleted', before: 1, after: null }], requiredConfirmations: ['wholeFileOverwrite', 'nativeCandidateRoot', 'guardChange'],
+  changes: [{ keys: ['custom', 'x'], kind: 'deleted', before: 1, after: null }], requiredConfirmations: [], checks: checksReply(),
+  warnings: [{ code: 'MANUAL_RELOAD_REQUIRED', message: '写入后需手动重载才会生效。' }],
+  target: { path: '/fixture/omo.json', relative: 'omo.json', targetId: 'target', rootId: 'root-1', snapshot: null },
   writeTarget: { targetId: 'target', path: '/fixture/omo.json' }, assets: [{ path: 'guard.json', hash: 'guard', beforeHash: null }], blockers: [], ...extra })
 const generate = async a => { a.$('preview-generate-btn').click(); await new Promise(resolve => setImmediate(resolve)) }
 const toSettings = async a => { a.$('tab-settings').click(); await new Promise(resolve => setImmediate(resolve)) }
@@ -172,10 +186,13 @@ test('actual raw editor autosaves text only and import rejects old facade; reset
   assert.equal(a.$('draft-status-badge').textContent, '已保存 · rev 3')
 })
 
-test('full-file preview shows deletions/assets, pins text and requires overwrite consent; unknown outcome only queries', async () => {
-  const a = await harness({ text: draftText })
+test('full-file preview shows deletions/assets and read-only machine checks; it pins text, and an unknown outcome only queries', async () => {
+  // The sandboxed panel has no window.localStorage (every access throws): the host storage bridge is
+  // the only durable store, and nothing is sent before a handle survived there.
+  const a = await harness({ text: draftText, localStorage: denied() })
   await toSettings(a)
   assert.equal(a.$('publish-exec-btn').disabled, true)
+  assert.match(a.$('confirm-progress-badge').textContent, /^等待预览$/)
   await generate(a)
   assert.equal(a.$('preview-state-badge').textContent, '固定修订 1')
   assert.match(a.$('preview-meta-ids').textContent, /previewId: preview · rev 1 · diffDigest: digest/)
@@ -188,15 +205,15 @@ test('full-file preview shows deletions/assets, pins text and requires overwrite
   assert.match(content(a.$('prompt-resource-list')), /缺失待补齐/)
   assert.match(content(a.$('prompt-resource-list')), /notes\.md/)
   assert.match(content(a.$('prompt-resource-list')), /已存在一致/)
-  assert.deepEqual(confirmKeys(a), ['wholeFileOverwrite', 'nativeCandidateRoot', 'guardChange'])
-  assert.ok(byClass(a.$('confirmations-list'), 'oc-check').every(node => node.attributes['aria-checked'] === 'false'), 'server confirmations start unchecked')
-  assert.match(content(a.$('confirmations-list')), /我确认显示的默认配置目录是本次写入目标/)
-  assert.equal(a.$('publish-exec-btn').disabled, true)
-  assert.match(a.$('publish-hint-text').textContent, /请逐项勾选全部 3 条/)
-  for (const key of confirmKeys(a)) byClass(a.$('confirmations-list'), 'oc-check').find(node => node.attributes['data-key'] === key).click()
-  assert.equal(a.$('publish-exec-btn').disabled, false)
-  assert.match(a.$('confirm-progress-badge').textContent, /^已确认 3 \/ 3$/)
-  assert.equal(a.$('settings-badge').textContent, '3/3 确认')
+  assert.deepEqual(checkCodes(a), CHECK_CODES, 'every service check is listed, read-only')
+  assert.equal(byClass(a.$('confirmations-list'), 'oc-check').length, 0, 'there is nothing to tick')
+  assert.doesNotMatch(content(a.$('confirmations-list')), /我确认|我授权|我同意/, 'no attestation is rendered or implied')
+  assert.equal(a.$('confirm-progress-badge').textContent, '自动检查 7 项通过')
+  assert.equal(a.$('publish-exec-btn').disabled, false, 'the checks, not a tick, open the publish button')
+  assert.match(a.$('publish-hint-text').textContent, /自动检查已通过/)
+  assert.equal(a.$('publication-warnings').hidden, false)
+  assert.deepEqual(warningCodes(a), ['MANUAL_RELOAD_REQUIRED'], 'what the service cannot verify is a reminder')
+  assert.match(content(a.$('publication-warnings')), /写入后需手动重载/)
   // Later private edits keep the pinned snapshot publishable and are labelled.
   a.$('open-raw-btn').click()
   setValue(a.$('raw-jsonc-textarea'), '{"later":2}')
@@ -208,100 +225,124 @@ test('full-file preview shows deletions/assets, pins text and requires overwrite
   assert.equal(a.$('data-text').textContent, draftText)
   a.$('data-close').click()
   a.$('publish-exec-btn').click()
-  await new Promise(resolve => setImmediate(resolve))
+  await tick(6)
   assert.equal(toastTitle(a), '发布结果未知；不会自动重试')
-  assert.equal(a.storage.size, 1)
-  const id = a.storage.get(KEY)
+  const stored = handles(a)
+  assert.equal(stored.length, 1, 'one durable handle per operation')
+  const [key, value] = stored[0]
+  assert.ok(key.startsWith(PREFIX) && key.length <= 128, `host key ${key.length} chars`)
+  assert.equal(value.format, 1)
+  const id = value.operationId
   assert.match(id, /^[0-9a-f-]{36}$/)
+  assert.deepEqual(value, { format: 1, operationId: id, revision: 1 }, 'the record holds metadata and the id only')
+  assert.equal(a.storage.size, 0, 'window.localStorage is never written')
   const operations = posts(a, '/workbench/operations')
   assert.equal(operations.length, 1)
-  assert.deepEqual(JSON.parse(operations[0].body), { operationId: id, previewId: 'preview', revision: 1, diffDigest: 'digest', targetId: 'target', confirmations: ['wholeFileOverwrite', 'nativeCandidateRoot', 'guardChange'] })
+  assert.deepEqual(JSON.parse(operations[0].body), { operationId: id, previewId: 'preview', revision: 1, diffDigest: 'digest', targetId: 'target', confirmations: [] })
   assert.equal(a.$('publish-exec-btn').disabled, true, 'unknown outcome blocks a second publish')
-  assert.equal(a.$('preview-generate-btn').disabled, true)
+  assert.equal(a.$('preview-generate-btn').disabled, false, 'an unresolved handle still allows a new preview')
   assert.equal(a.$('settings-badge').textContent, '待查询')
+  assert.deepEqual(handleIds(a), [id], 'the unresolved handle stays visible')
   toastAction(a, '查询状态').click()
-  await new Promise(resolve => setImmediate(resolve))
+  await tick(6)
   assert.equal(gets(a, '/workbench/operations/').map(call => call.path).join(), `/workbench/operations/${id}`)
   assert.equal(posts(a, '/workbench/operations').length, 1, 'querying never republishes')
-  assert.equal(a.storage.size, 0)
+  assert.equal(handles(a).length, 0, 'the applied result removes its own handle')
   assert.match(toastTitle(a), /已写入 · 待手动重载/)
   assert.equal(a.$('settings-badge').textContent, '已写入 · 待重载')
+  assert.equal(handleIds(a).length, 0)
   assert.equal(a.patchBodies().at(-1).text, '{"later":2}')
-  // Confirmations are not reused across preview identities.
 })
 
-test('preview identity change clears earlier confirmations and empty confirmation lists still publish explicitly', async () => {
+test('a new preview identity replaces the read-only check results; failed or missing checks never pass as publishable', async () => {
   let n = 0
-  const a = await harness({ text: draftText, previewReply: body => previewOk(body, n++ === 0 ? { previewId: 'p1' } : { previewId: 'p2', requiredConfirmations: ['userConsent'] }) })
+  const a = await harness({ text: draftText, previewReply: body => previewOk(body, n++ === 0 ? { previewId: 'p1' } : { previewId: 'p2', checks: checksReply(['writeSwitch']), blockers: ['READ_ONLY'] }) })
   await toSettings(a)
   await generate(a)
-  byClass(a.$('confirmations-list'), 'oc-check')[0].click()
-  assert.match(a.$('confirm-progress-badge').textContent, /^已确认 1 \/ 3$/)
+  assert.equal(a.$('confirm-progress-badge').textContent, '自动检查 7 项通过')
+  assert.equal(a.$('publish-exec-btn').disabled, false)
   await generate(a)
   assert.equal(a.$('preview-state-badge').textContent, '固定修订 1')
-  assert.deepEqual(confirmKeys(a), ['userConsent'])
-  assert.equal(byClass(a.$('confirmations-list'), 'oc-check')[0].attributes['aria-checked'], 'false')
+  assert.equal(a.$('confirm-progress-badge').textContent, '自动检查 1 项未通过')
   assert.equal(a.$('publish-exec-btn').disabled, true)
-  assert.match(a.$('publish-hint-text').textContent, /请逐项勾选全部 1 条/)
-  const b = await harness({ text: draftText, previewReply: body => previewOk(body, { requiredConfirmations: [] }), operationReply: body => ({ ok: true, operation: { operationId: body.operationId, revision: body.revision, state: 'applied', runtime: 'pending', code: null } }) })
+  assert.match(a.$('publish-hint-text').textContent, /READ_ONLY/)
+  // No check result at all is not a pass, whatever the service meant by it.
+  const b = await harness({ text: draftText, previewReply: body => previewOk(body, { checks: [], warnings: [] }) })
   await toSettings(b)
   await generate(b)
-  assert.match(content(b.$('confirmations-list')), /服务端未要求额外确认项/)
-  assert.equal(b.$('publish-exec-btn').disabled, false)
-  b.$('publish-exec-btn').click()
-  await new Promise(resolve => setImmediate(resolve))
-  assert.equal(JSON.parse(posts(b, '/workbench/operations')[0].body).confirmations.length, 0)
-  assert.equal(b.storage.size, 0)
-  assert.match(toastTitle(b), /已写入 · 待手动重载/)
+  assert.match(b.$('confirm-progress-badge').textContent, /^无检查结果$/)
+  assert.match(b.$('publish-hint-text').textContent, /CHECKS_MISSING/)
+  assert.match(b.$('preview-blocker-body').textContent, /更新或重新加载 omo-coworkers 扩展服务/)
+  assert.equal(b.$('publish-exec-btn').disabled, true)
+  assert.equal(b.$('publication-warnings').hidden, true, 'no reminder, no box')
+  // A failed check blocks even when the service forgot to list a blocker for it.
+  const c = await harness({ text: draftText, previewReply: body => previewOk(body, { checks: checksReply(['targetBound']) }) })
+  await toSettings(c)
+  await generate(c)
+  assert.match(c.$('publish-hint-text').textContent, /CHECK_FAILED/)
+  assert.equal(c.$('publish-exec-btn').disabled, true)
 })
 
-test('only proven pre-WAL refusal clears recovery; unconfirmed query keeps handle', async () => {
+test('only proven pre-WAL refusal clears recovery; a conflict keeps the handle and stays query-only', async () => {
   const refusal = { ok: false, error: { code: 'CONFLICT', reason: '目标已被占用。', disposition: { operationStarted: false } } }
-  const a = await harness({ text: draftText, operationReply: () => refusal })
+  const a = await harness({ text: draftText, localStorage: denied(), operationReply: () => refusal })
   await toSettings(a)
   await generate(a)
-  for (const key of confirmKeys(a)) byClass(a.$('confirmations-list'), 'oc-check').find(node => node.attributes['data-key'] === key).click()
   a.$('publish-exec-btn').click()
-  await new Promise(resolve => setImmediate(resolve))
-  await new Promise(resolve => setImmediate(resolve))
-  assert.equal(a.storage.size, 0, 'proven refusal clears the recovery handle')
+  await tick(6)
+  assert.equal(handles(a).length, 0, 'proven refusal clears the recovery handle')
+  assert.equal(handleIds(a).length, 0)
   assert.equal(toastTitle(a), '本次未提交发布')
   assert.equal(a.$('preview-generate-btn').disabled, false)
   assert.equal(a.$('publish-exec-btn').disabled, true)
-  const conflict = await harness({ text: draftText, operationReply: body => ({ ok: true, operation: { operationId: body.operationId, revision: 1, state: 'conflict', runtime: 'pending', code: 'CONFLICT' } }) })
+  const conflict = await harness({ text: draftText, localStorage: denied(), operationReply: body => ({ ok: true, operation: { operationId: body.operationId, revision: 1, state: 'conflict', runtime: 'pending', code: 'CONFLICT' } }) })
   await toSettings(conflict)
   await generate(conflict)
-  for (const key of confirmKeys(conflict)) byClass(conflict.$('confirmations-list'), 'oc-check').find(node => node.attributes['data-key'] === key).click()
   conflict.$('publish-exec-btn').click()
-  await new Promise(resolve => setImmediate(resolve))
-  assert.equal(conflict.storage.size, 1, 'conflict keeps the recovery handle')
+  await tick(6)
+  assert.equal(handles(conflict).length, 1, 'conflict keeps the recovery handle')
   assert.match(toastTitle(conflict), /目标发生冲突/)
-  // The service only accepts ids of [A-Za-z0-9_-]{8,128} (native-workbench.mjs:11), so the handle is such an id.
-  const storage = new Map([[KEY, 'lost-id-0001']])
-  const b = await harness({ text: draftText, storage, queryReply: () => ({ ok: false, error: { code: 'NOT_FOUND', reason: '没有这次操作。' } }) })
-  assert.match(toastTitle(b), /上次发布结果待查询/)
-  assert.match(toastBody(b), /恢复编号 lost-id-0001/)
-  assert.equal(b.$('settings-badge').textContent, '待查询')
-  toastAction(b, '查询状态').click()
-  await new Promise(resolve => setImmediate(resolve))
-  assert.equal(gets(b, '/workbench/operations/').map(call => call.path).join(), '/workbench/operations/lost-id-0001')
-  assert.match(toastTitle(b), /结果仍未确认/)
-  assert.equal(storage.get(KEY), 'lost-id-0001', 'unconfirmed query keeps the handle')
-  await toSettings(b)
-  assert.equal(b.$('preview-generate-btn').disabled, true)
-  assert.equal(b.$('publish-exec-btn').disabled, true)
-  assert.match(b.$('preview-blocker-title').textContent, /OPERATION_PENDING/)
-  button(b.$('preview-blocker-actions'), '查询状态').click()
-  await new Promise(resolve => setImmediate(resolve))
-  assert.equal(posts(b, '/workbench/operations').length, 0, 'a pending handle only queries')
-  const c = await harness({ text: draftText, localStorage: { getItem: () => null, setItem: () => { throw Error('blocked') }, removeItem: () => {} } })
-  await toSettings(c)
-  await generate(c)
-  for (const key of confirmKeys(c)) byClass(c.$('confirmations-list'), 'oc-check').find(node => node.attributes['data-key'] === key).click()
-  c.$('publish-exec-btn').click()
-  await new Promise(resolve => setImmediate(resolve))
-  assert.equal(toastTitle(c), '无法保留发布恢复编号，未发送请求。')
-  assert.equal(posts(c, '/workbench/operations').length, 0)
+  assert.equal(conflict.$('settings-badge').textContent, '待查询')
+  assert.match(content(conflict.$('publication-warnings')), /不覆盖、不自动重试/)
+})
+
+test('host storage that is missing, unreadable or failing never yields a publish request', async () => {
+  // No bridge at all: the recovery list cannot be read, so the button stays closed.
+  const missing = await harness({ text: draftText, localStorage: denied(), hostStorage: 'missing' })
+  await toSettings(missing)
+  assert.equal(missing.$('preview-blocker-banner').hidden, false, 'the unreadable recovery list is a named blocker')
+  assert.match(missing.$('preview-blocker-title').textContent, /RECOVERY_STORAGE/)
+  assert.equal(missing.$('publish-exec-btn').disabled, true)
+  await generate(missing)
+  assert.equal(missing.$('publish-exec-btn').disabled, true)
+  assert.match(missing.$('publish-hint-text').textContent, /RECOVERY_STORAGE/)
+  missing.$('publish-exec-btn').dispatchEvent(makeEvent('click'))
+  await tick(4)
+  assert.equal(posts(missing, '/workbench/operations').length, 0, 'nothing is sent while the recovery list is unreadable')
+  assert.equal(handles(missing).length, 0)
+  // A bridge whose reads fail: reported in the review area, with a way to retry the read.
+  const unreadable = await harness({ text: draftText, localStorage: denied(), hostStorage: 'fail' })
+  await toSettings(unreadable)
+  assert.equal(unreadable.$('publication-warnings').hidden, false)
+  assert.deepEqual(warningCodes(unreadable), ['RECOVERY_STORAGE'])
+  await generate(unreadable)
+  assert.equal(unreadable.$('publish-exec-btn').disabled, true)
+  const retry = button(unreadable.$('publication-warnings'), '重新读取')
+  assert.ok(retry, 'the unread list can be read again')
+  // The list is readable but the write fails: the one unsent handle is dropped and nothing is posted.
+  const failing = await harness({ text: draftText, localStorage: denied(), hostStorage: { set: async () => { throw new Error('STORAGE_UNAVAILABLE') } } })
+  await toSettings(failing)
+  await generate(failing)
+  assert.equal(failing.$('publish-exec-btn').disabled, false, 'the list itself was readable')
+  failing.$('publish-exec-btn').click()
+  await tick(6)
+  assert.equal(toastTitle(failing), '无法保留发布恢复编号，未发送请求。')
+  assert.match(toastBody(failing), /宿主存储不可用/)
+  assert.equal(posts(failing, '/workbench/operations').length, 0, 'no durable handle, no request')
+  assert.equal(handles(failing).length, 0)
+  assert.equal(handleIds(failing).length, 0, 'the unsent handle is not kept in memory')
+  assert.equal(failing.$('preview-state-badge').textContent, '固定修订 1', 'the preview is kept')
+  assert.equal(failing.$('publish-exec-btn').disabled, false, 'a later attempt is not blocked by the failed write')
 })
 
 test('invalid JSON plus OFF persists together, survives restart and invalid preview never writes', async () => {
@@ -422,7 +463,7 @@ test('settings switches drive READ_ONLY blockers and guard changes stay a separa
   assert.equal(a.patchBodies().at(-1).settings.allowGlobalWrites, true)
   const b = await harness({ text: draftText, previewReply: body => previewOk(body, {
     changes: [{ keys: ['@metadata', 'claudeGuardEnabled'], kind: 'changed', before: false, after: true }, { keys: ['agents', 'designer', 'model'], kind: 'changed', before: 'custom/a', after: 'p/two' }],
-    requiredConfirmations: ['managedPresetWrite', 'guardChange', 'guardEnable'] }) })
+    warnings: [{ code: 'GUARD_ENABLE', message: '将启用 Claude 外部代理护栏；仅影响本地护栏元数据。' }, { code: 'MANUAL_RELOAD_REQUIRED', message: '写入后需手动重载。' }] }) })
   await toSettings(b)
   await generate(b)
   const diff = content(b.$('preview-diff-container'))
@@ -431,9 +472,12 @@ test('settings switches drive READ_ONLY blockers and guard changes stay a separa
   assert.match(diff, /custom\/a/)
   assert.match(diff, /p\/two/)
   assert.match(b.$('raw-changes-pre').textContent, /"@metadata"/)
-  assert.deepEqual(confirmKeys(b), ['managedPresetWrite', 'guardChange', 'guardEnable'])
-  assert.match(content(b.$('confirmations-list')), /我确认独立 claudeGuard 守卫的启用或关闭变更/)
-  assert.match(content(b.$('confirmations-list')), /我确认启用全局 claudeGuard 守卫/)
+  // The guard change is a reminder next to the checks, not a checkbox: publishing this preview is the explicit intent.
+  assert.deepEqual(checkCodes(b), CHECK_CODES)
+  assert.deepEqual(warningCodes(b), ['GUARD_ENABLE', 'MANUAL_RELOAD_REQUIRED'])
+  assert.match(content(b.$('publication-warnings')), /将启用 Claude 外部代理护栏/)
+  assert.doesNotMatch(content(b.$('confirmations-list')), /我确认|我授权|我同意/)
+  assert.equal(b.$('publish-exec-btn').disabled, false)
 })
 
 test('service blockers surface by code without writing or claiming success', async () => {
@@ -559,12 +603,8 @@ test('ACP permission mode offers only the native schema enum ask/allow/reject an
 })
 
 // ---- remediation regressions for the initial independent review (R1 R2 R3 R9 + shared raw records) ----
-const tick = (rounds = 3) => new Promise(resolve => { let left = rounds; const step = () => (left -= 1) > 0 ? setImmediate(step) : resolve(); setImmediate(step) })
-const confirmAll = a => { for (const key of confirmKeys(a)) byClass(a.$('confirmations-list'), 'oc-check').find(node => node.attributes['data-key'] === key).click() }
-const appliedReply = body => ({ ok: true, operation: { operationId: body.operationId, revision: 1, state: 'applied', runtime: 'pending', code: null } })
-const unknownReply = id => ({ ok: true, operation: { operationId: id, revision: 1, state: 'unknown', runtime: 'pending', code: null } })
 
-test('R1: legacy {operationId} and bare stored handles restore the original id for query only; unusable records are reported, never queried', async () => {
+test('R1: legacy {operationId} and bare records restore their original id for query only; an unusable record is reported, never queried and left untouched', async () => {
   // native-workbench.mjs:11 / service/main.mjs:40: only ids of [A-Za-z0-9_-]{8,128} exist on the service.
   const legacy = new Map([[KEY, JSON.stringify({ operationId: 'legacy-op-0001' })]])
   const a = await harness({ text: draftText, storage: legacy, queryReply: id => unknownReply(id) })
@@ -577,38 +617,69 @@ test('R1: legacy {operationId} and bare stored handles restore the original id f
   assert.equal(posts(a, '/workbench/operations').length, 0, 'an unknown result is never re-posted')
   assert.equal(legacy.get(KEY), JSON.stringify({ operationId: 'legacy-op-0001' }), 'an unknown state keeps the record')
   await toSettings(a)
-  assert.equal(a.$('preview-generate-btn').disabled, true)
-  assert.equal(a.$('publish-exec-btn').disabled, true)
+  assert.equal(a.$('preview-generate-btn').disabled, false, 'a pending handle still allows a new preview')
+  assert.equal(a.$('publish-exec-btn').disabled, true, 'but blocks a new publish')
+  assert.match(a.$('preview-blocker-title').textContent, /OPERATION_PENDING/)
+  button(a.$('preview-blocker-actions'), '查询状态').click()
+  await tick()
+  assert.equal(posts(a, '/workbench/operations').length, 0, 'a pending handle only queries')
   const bare = new Map([[KEY, 'current-op-0002']])
   const b = await harness({ text: draftText, storage: bare, queryReply: id => unknownReply(id) })
-  assert.match(toastBody(b), /current-op-0002/)
+  assert.match(toastBody(b), /current-op-0002/, 'the bare form is still understood')
+  // An unusable legacy record cannot name anything to query: reported, untouched, and no obstacle to a new publish.
   const bad = new Map([[KEY, 'bad id!'], ['unrelated', 'kept']])
   const c = await harness({ text: draftText, storage: bad })
   assert.equal(toastTitle(c), '无法识别的发布恢复记录')
   assert.equal(gets(c, '/workbench/operations/').length, 0, 'an unusable id is never queried')
   assert.equal(posts(c, '/workbench/operations').length, 0)
   assert.equal(bad.get(KEY), 'bad id!', 'the unusable record is left untouched for the user')
+  await toSettings(c)
+  await generate(c)
+  assert.equal(c.$('publish-exec-btn').disabled, false)
+  c.$('publish-exec-btn').click()
+  await tick(6)
+  assert.equal(posts(c, '/workbench/operations').length, 1)
+  assert.equal(handles(c).length, 1, 'the new handle goes to the host storage only')
+  assert.equal(bad.get(KEY), 'bad id!', 'the legacy record is still untouched')
+  assert.equal(bad.get('unrelated'), 'kept')
 })
 
-test('R1: a late applied result only removes the shared handle while it still holds that same operation id', async () => {
+test('R1: a late applied result removes only its own record, and only while that record still names the same operation', async () => {
+  // Host storage: this page's handle and another page's handle sit side by side; only the resolved one is deleted.
+  const otherKey = `${PREFIX}00000000-0000-4000-8000-000000000000`
+  const other = { format: 1, operationId: 'other-page-0009', revision: 7 }
   const shared = new Map()
-  const a = await harness({ text: draftText, storage: shared, operationReply: body => { shared.set(KEY, 'other-page-0009'); return appliedReply(body) } })
+  const a = await harness({ text: draftText, localStorage: denied(), hostStore: shared, operationReply: body => { shared.set(otherKey, structuredClone(other)); return appliedReply(body) } })
   await toSettings(a)
   await generate(a)
-  confirmAll(a)
   a.$('publish-exec-btn').click()
   await tick(6)
   assert.match(toastTitle(a), /已写入/)
   assert.equal(posts(a, '/workbench/operations').length, 1)
-  assert.equal(shared.get(KEY), 'other-page-0009', 'a newer id stored by another page survives the late applied result')
-  const own = new Map()
-  const b = await harness({ text: draftText, storage: own, operationReply: appliedReply })
+  assert.deepEqual([...shared], [[otherKey, other]], "another page's handle survives the applied result")
+  // A record that was replaced meanwhile by a different operation is not deleted.
+  const swapped = new Map()
+  const b = await harness({ text: draftText, localStorage: denied(), hostStore: swapped, operationReply: body => {
+    for (const [key, value] of swapped) if (value.operationId === body.operationId) swapped.set(key, { format: 1, operationId: 'other-page-0010', revision: 1 })
+    return appliedReply(body)
+  } })
   await toSettings(b)
   await generate(b)
-  confirmAll(b)
   b.$('publish-exec-btn').click()
   await tick(6)
-  assert.equal(own.size, 0, 'an applied result removes its own handle')
+  assert.equal(posts(b, '/workbench/operations').length, 1)
+  assert.deepEqual([...swapped.values()].map(value => value.operationId), ['other-page-0010'], 'a newer id in the same key survives')
+  // The legacy shared record follows the same rule.
+  const legacy = new Map([[KEY, JSON.stringify({ operationId: 'legacy-op-0001' })]])
+  const c = await harness({ text: draftText, storage: legacy, queryReply: id => { legacy.set(KEY, 'other-page-0011'); return appliedFor(id) } })
+  toastAction(c, '查询状态').click()
+  await tick(6)
+  assert.equal(legacy.get(KEY), 'other-page-0011', 'a newer id stored by another page survives the late applied result')
+  const own = new Map([[KEY, 'own-op-0001']])
+  const d = await harness({ text: draftText, storage: own, queryReply: appliedFor })
+  toastAction(d, '查询状态').click()
+  await tick(6)
+  assert.equal(own.size, 0, 'an applied result removes the legacy record that still names its own operation')
 })
 
 test('R2: the preview pins revision N and its saved text even when N+1 is saved while the response is pending', async () => {
@@ -660,7 +731,6 @@ test('R3: the review shows the preview target facts and posts that same targetId
   const facts = content(a.$('preview-target-facts'))
   for (const expected of ['tgt-new', 'root-1', 'omo.jsonc', '与初始快照目标不同']) assert.ok(facts.includes(expected), `facts mention ${expected}`)
   assert.equal(a.$('settings-target-path').textContent, '/fixture/omo.json', 'the initial target stays visible for comparison')
-  confirmAll(a)
   a.$('publish-exec-btn').click()
   await tick(6)
   const sent = posts(a, '/workbench/operations')
@@ -668,15 +738,16 @@ test('R3: the review shows the preview target facts and posts that same targetId
   const posted = JSON.parse(sent[0].body)
   assert.equal(posted.targetId, 'tgt-new', 'the posted targetId is the reviewed one')
   assert.equal(posted.previewId, 'preview')
-  assert.deepEqual(posted.confirmations.slice().sort(), confirmKeys(a).slice().sort(), 'the acknowledged server keys are sent')
+  assert.deepEqual(posted.confirmations, [], 'no attestation is sent: the service checks by itself')
   // A preview whose two target identifiers disagree is not publishable at all.
   const b = await harness({ text: draftText, previewReply: body => previewOk(body, { target: { path: '/x', targetId: 'one' }, writeTarget: { path: '/x', targetId: 'two' } }) })
   await toSettings(b)
   await generate(b)
   assert.match(b.$('preview-blocker-title').textContent, /TARGET_MISMATCH/)
   assert.equal(b.$('publish-exec-btn').disabled, true)
-  confirmAll(b)
-  assert.equal(b.$('publish-exec-btn').disabled, true, 'confirmations cannot bypass the target mismatch')
+  b.$('publish-exec-btn').dispatchEvent(makeEvent('click'))
+  await tick()
+  assert.equal(b.$('publish-exec-btn').disabled, true, 'nothing bypasses the target mismatch')
   assert.equal(posts(b, '/workbench/operations').length, 0)
 })
 
@@ -709,4 +780,165 @@ test('R9/perf: diff chips distinguish JSON types and every original change recor
   assert.equal(a.$('change-raw-3').open, true, 'the link opens the shared record')
   assert.match(content(box), /完整原始 changes \(4 条\)/)
   assert.equal(a.$('raw-changes-pre').textContent, JSON.stringify(changes, null, 2), 'the raw changes panel is verbatim')
+})
+
+// ---- host storage recovery: the async boundaries the sync localStorage never had ----
+test('consecutive clicks while the durable write is still pending yield one id, one handle and one request', async () => {
+  const gate = deferred()
+  const store = new Map()
+  const seen = []
+  const a = await harness({ text: draftText, localStorage: denied(), hostStore: store,
+    hostStorage: { set: async (key, value) => { await gate.promise; store.set(key, structuredClone(value)) } },
+    operationReply: body => { seen.push({ id: body.operationId, store: [...store.entries()] }); return appliedReply(body) } })
+  await toSettings(a)
+  await generate(a)
+  a.$('publish-exec-btn').click()
+  a.$('publish-exec-btn').dispatchEvent(makeEvent('click'))
+  // The single-flight state and the closed button exist before the first await.
+  assert.equal(a.$('settings-badge').textContent, '发布中…')
+  assert.equal(a.$('publish-exec-btn').disabled, true)
+  await tick(6)
+  assert.equal(posts(a, '/workbench/operations').length, 0, 'nothing is sent before the durable write succeeded')
+  assert.equal(store.size, 0)
+  gate.resolve()
+  await tick(8)
+  assert.equal(posts(a, '/workbench/operations').length, 1, 'the second click never produced a second request')
+  assert.equal(seen.length, 1)
+  assert.equal(seen[0].store.length, 1, 'exactly one handle was written')
+  assert.equal(seen[0].store[0][1].operationId, seen[0].id, 'the handle names the id that was sent')
+  assert.match(toastTitle(a), /已写入/)
+  assert.equal(handles(a).length, 0)
+})
+
+test('the first recovery read still pending keeps publish closed, then the restored handle blocks until it is resolved', async () => {
+  const gate = deferred()
+  const storedKey = `${PREFIX}11111111-1111-4111-8111-111111111111`
+  const stored = { format: 1, operationId: 'stored-op-0001', revision: 4 }
+  const store = new Map([[storedKey, structuredClone(stored)]])
+  const a = await harness({ text: draftText, localStorage: denied(), hostStore: store, hostStorage: { keys: async () => { await gate.promise; return [...store.keys()] } }, queryReply: appliedFor })
+  await toSettings(a)
+  assert.match(a.$('preview-blocker-title').textContent, /RECOVERY_STORAGE/, 'the pending read is already a blocker')
+  await generate(a)
+  assert.equal(a.$('publish-exec-btn').disabled, true, 'the first recovery read is still pending')
+  assert.match(a.$('publish-hint-text').textContent, /RECOVERY_STORAGE/)
+  a.$('publish-exec-btn').dispatchEvent(makeEvent('click'))
+  await tick(4)
+  assert.equal(posts(a, '/workbench/operations').length, 0, 'no publish while the recovery list is unknown')
+  gate.resolve()
+  await tick(4)
+  assert.match(toastTitle(a), /上次发布结果待查询/)
+  assert.match(toastBody(a), /stored-op-0001/)
+  assert.equal(a.$('publish-exec-btn').disabled, true, 'the restored handle now blocks the publish')
+  assert.match(a.$('preview-blocker-title').textContent, /OPERATION_PENDING/)
+  assert.deepEqual(handleIds(a), ['stored-op-0001'])
+  toastAction(a, '查询状态').click()
+  await tick(6)
+  assert.deepEqual(gets(a, '/workbench/operations/').map(call => call.path), ['/workbench/operations/stored-op-0001'])
+  assert.equal(posts(a, '/workbench/operations').length, 0)
+  assert.equal(store.size, 0, 'the applied result removed its own record')
+  assert.equal(a.$('publish-exec-btn').disabled, false, 'with the handle resolved the same preview is publishable')
+})
+
+test('a lost publish response keeps one durable handle; a reload restores it and only queries that id', async () => {
+  const store = new Map()
+  const a = await harness({ text: draftText, localStorage: denied(), hostStore: store })
+  await toSettings(a)
+  await generate(a)
+  a.$('publish-exec-btn').click()
+  await tick(6)
+  const [[key, value]] = handles(a)
+  assert.equal(toastTitle(a), '发布结果未知；不会自动重试')
+  assert.equal(a.$('publish-exec-btn').disabled, true)
+  a.$('publish-exec-btn').dispatchEvent(makeEvent('click'))
+  await tick(4)
+  assert.equal(posts(a, '/workbench/operations').length, 1, 'an unknown outcome is never re-sent')
+  // Same host storage, fresh page: the handle is back, query-only.
+  const b = await harness({ text: draftText, localStorage: denied(), hostStore: store, queryReply: id => unknownReply(id) })
+  assert.match(toastTitle(b), /上次发布结果待查询/)
+  assert.match(toastBody(b), new RegExp(value.operationId))
+  await toSettings(b)
+  await generate(b)
+  assert.equal(b.$('publish-exec-btn').disabled, true)
+  toastAction(b, '查询状态').click()
+  await tick(4)
+  assert.deepEqual(gets(b, '/workbench/operations/').map(call => call.path), [`/workbench/operations/${value.operationId}`])
+  assert.equal(posts(b, '/workbench/operations').length, 0)
+  assert.deepEqual(handles(b), [[key, value]], 'the handle outlives an unknown query')
+  assert.equal(a.storage.size + b.storage.size, 0, 'nothing fell back to window.localStorage')
+})
+
+test('an unreadable host record is reported and left alone: never queried, never deleted, never mistaken for a handle', async () => {
+  const junkKey = `${PREFIX}not-a-record`
+  const store = new Map([[junkKey, 'not a record'], ['unrelated', 'kept']])
+  const a = await harness({ text: draftText, localStorage: denied(), hostStore: store })
+  await toSettings(a)
+  assert.deepEqual(warningCodes(a), ['INVALID_RECORD'])
+  assert.equal(a.$('publish-exec-btn').disabled, true)
+  await generate(a)
+  assert.equal(a.$('publish-exec-btn').disabled, false, 'an invalid record is not an unresolved operation')
+  a.$('publish-exec-btn').click()
+  await tick(6)
+  assert.equal(posts(a, '/workbench/operations').length, 1)
+  assert.equal(gets(a, '/workbench/operations/').length, 0, 'an invalid record is never queried')
+  assert.equal(store.get(junkKey), 'not a record', 'left as found')
+  assert.equal(store.get('unrelated'), 'kept', 'foreign keys are untouched')
+})
+
+test('a legacy service that still lists attestations gets none: its preview is shown but never published from here', async () => {
+  const a = await harness({ text: draftText, previewReply: body => previewOk(body, { checks: undefined, warnings: undefined, requiredConfirmations: ['managedPresetWrite', 'nativeCandidateRoot'] }) })
+  await toSettings(a)
+  await generate(a)
+  assert.match(a.$('confirm-progress-badge').textContent, /^无检查结果$/)
+  assert.match(content(a.$('confirmations-list')), /旧版确认清单/, 'the situation is named, not silently satisfied')
+  assert.doesNotMatch(content(a.$('confirmations-list')), /我确认|我授权|我同意/)
+  assert.match(a.$('publish-hint-text').textContent, /LEGACY_CONFIRMATIONS/)
+  assert.equal(a.$('publish-exec-btn').disabled, true)
+  a.$('publish-exec-btn').dispatchEvent(makeEvent('click'))
+  await tick(4)
+  assert.equal(posts(a, '/workbench/operations').length, 0)
+  assert.equal(handles(a).length, 0, 'no handle is created for a preview that cannot be published')
+  // The remedy names the extension service, not the OpenChamber application itself.
+  assert.match(a.$('preview-blocker-body').textContent, /更新或重新加载 omo-coworkers 扩展服务/)
+  assert.doesNotMatch(a.$('preview-blocker-body').textContent, /OpenChamber 服务/)
+})
+
+test('a storage bridge whose list reply is malformed is a failed read: publishing stays closed and nothing is queried, sent or deleted', async () => {
+  const replies = [undefined, 'no-list-here', [`${PREFIX}11111111-1111-4111-8111-111111111111`, 42]]
+  for (const [index, reply] of replies.entries()) {
+    const store = new Map([['unrelated', 'kept']])
+    const a = await harness({ text: draftText, localStorage: denied(), hostStore: store, hostStorage: { keys: async () => reply }, queryReply: appliedFor })
+    await toSettings(a)
+    assert.match(a.$('preview-blocker-title').textContent, /RECOVERY_STORAGE/, `reply ${index}: the failed read is already a blocker`)
+    assert.deepEqual(warningCodes(a), ['RECOVERY_STORAGE'])
+    assert.match(content(a.$('publication-warnings')), /INVALID_STORAGE_REPLY/)
+    await generate(a)
+    assert.equal(a.$('publish-exec-btn').disabled, true, `reply ${index}: an unread list is never an empty list`)
+    assert.match(a.$('publish-hint-text').textContent, /RECOVERY_STORAGE/)
+    a.$('publish-exec-btn').dispatchEvent(makeEvent('click'))
+    await tick(4)
+    assert.equal(posts(a, '/workbench/operations').length, 0)
+    assert.equal(gets(a, '/workbench/operations/').length, 0)
+    assert.deepEqual(handleIds(a), [], 'a malformed reply is not mistaken for a handle either')
+    assert.equal(JSON.stringify([...store]), JSON.stringify([['unrelated', 'kept']]), 'nothing was written or removed')
+  }
+})
+
+test('records whose operation id is not a string, or that are arrays, are reported as invalid: never queried, never deleted, never a handle', async () => {
+  const numericKey = `${PREFIX}22222222-2222-4222-8222-222222222222`, arrayKey = `${PREFIX}33333333-3333-4333-8333-333333333333`
+  const stringKey = `${PREFIX}44444444-4444-4444-8444-444444444444`
+  const store = new Map([[numericKey, { format: 1, operationId: 12345678, revision: 1 }], [arrayKey, ['array-op-0001']],
+    [stringKey, { format: 1, operationId: 'revision-op-0001', revision: '1' }], ['unrelated', 'kept']])
+  const before = JSON.stringify([...store])
+  // The publish below is applied, so only its own handle is written and then removed.
+  const a = await harness({ text: draftText, localStorage: denied(), hostStore: store, operationReply: appliedReply })
+  await toSettings(a)
+  assert.deepEqual(warningCodes(a), ['INVALID_RECORD', 'INVALID_RECORD', 'INVALID_RECORD'], 'a numeric id is not coerced into "12345678"')
+  assert.deepEqual(handleIds(a), [])
+  await generate(a)
+  assert.equal(a.$('publish-exec-btn').disabled, false, 'none of them is an unresolved operation')
+  a.$('publish-exec-btn').click()
+  await tick(6)
+  assert.equal(posts(a, '/workbench/operations').length, 1)
+  assert.equal(gets(a, '/workbench/operations/').length, 0, 'none of them is ever queried')
+  assert.equal(JSON.stringify([...store]), before, 'the three records are left exactly as found after the publish')
 })

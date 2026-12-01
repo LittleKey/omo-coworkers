@@ -1,7 +1,7 @@
 // OMO-Coworkers native configuration workbench — DOM/behaviour restored from the accepted
 // prototype (.opencode/work/configuration-ux-redesign/hydrogen/prototype.html) and wired to the
 // real API v5 through model.js. The backend stays the only writer: every edit is a private
-// draft autosave; publishing goes through a fixed server preview and its confirmations.
+// draft autosave; publishing goes through a fixed server preview whose machine checks gate the write.
 import { connectHost } from './vendor/host.js'
 import { applyHostReady } from './vendor/theme.js'
 import { request, parseNative, modelId, createDraftQueue, usablePreview, catalogPath } from './model.js'
@@ -12,6 +12,7 @@ import { mountCombobox, resetCombos, refreshCombos } from './combobox.js'
 import { mountOrderedList, focusAddInput } from './lists.js'
 import { renderChangeReview } from './diff.js'
 import { createEditor } from './editor.js'
+import { createRecovery, createLegacy, parseLegacyOperation } from './recovery.js'
 
 const trace = createDiagnostics()
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
@@ -22,32 +23,44 @@ let host, snapshot, queue
 let tab = 'roles'
 let selected = null
 let preview = null, previewText = '', previewError = '', renderedPreviewId = null
-let operation = null, operationBusy = false, previewBusy = false, actionBusy = false, applied = false
+let operationBusy = false, previewBusy = false, actionBusy = false, applied = false
 let logs=false, logTimer = null
 let catalog = { models: [], status: 'waiting', diagnostics: [] }
 let catalogRaw = null
 let catalogEpoch = 0, contextEpoch = 0, contextDirectory = null, refreshing = null // null | { epoch, generation, directory } (the request that owns the in-flight refresh)
-const operationStorageKey = 'omo-workbench-pending-operation-v5'
 const fieldDrafts = new Map()
-const acknowledgements = new Set()
 const ui = { listState: {}, undo: null, undoMsg: '' }
 let pickerOrigin = null
 let confirmAction = null
 let pickerActive = -1
+// Publication recovery. Every in-flight or unresolved publish owns one durable handle
+// (recovery.js); a restored handle is queried by its own id and never re-sent.
+let operations = [] // { key?, legacy?, operationId, revision, state, runtime, code }
+let recovery = null
+let recoveryReady = false // the durable recovery list has been read; publishing stays closed until then
+let recoveryError = ''
+let recoveryInvalid = [] // stored values that are not valid records: shown, never queried, never deleted
 
 const memory = () => queue.state.memory
 const parsedOrNull = () => { try { return parseNative(memory().text) } catch { return null } }
-const busy = () => operationBusy || Boolean(operation) || previewBusy || actionBusy
+const busy = () => operationBusy || previewBusy || actionBusy
 
-const labels = {
-  managedPresetWrite: '我确认更新受管 preset 并切换全局 preset 指向，保留其他全局配置',
-  nativeCandidateRoot: '我确认显示的默认配置目录是本次写入目标',
-  defaultManagedHost: '我确认修改的是扩展服务所在主机的文件',
-  workPaused: '我已暂停其他配置修改',
-  overwriteAuthority: '我授权更新受管 preset 与预览所列字段',
-  userConsent: '我同意本次写入，不将写入视为运行态已生效',
-  guardChange: '我确认独立 claudeGuard 守卫的启用或关闭变更',
-  guardEnable: '我确认启用全局 claudeGuard 守卫',
+// Server machine checks (read-only results) and reminders. Nothing here is a human attestation.
+const checkLabels = {
+  sourceValidated: '草稿原文可解析且不含 preset 容器',
+  candidateCompiled: '受管 preset 候选编译通过',
+  targetBound: '写入目标已绑定且快照一致',
+  promptAssetsChecked: '提示词资源通过个人内容保护检查',
+  behaviorReadable: '本地行为设置可读',
+  recoveryClear: '没有待恢复的发布记录',
+  writeSwitch: '写入开关已开启（allowGlobalWrites）',
+}
+const warningLabels = {
+  RUNTIME_BINDING_UNVERIFIED: '运行实例绑定未验证',
+  WORK_PAUSED_UNVERIFIED: '其他修改是否暂停未验证',
+  MANUAL_RELOAD_REQUIRED: '写入后需手动重载',
+  GUARD_ENABLE: '将启用 Claude 外部代理护栏',
+  GUARD_DISABLE: '将关闭 Claude 外部代理护栏',
 }
 const messages = {
   UNSUPPORTED_PRESET_IMPORT: '当前预设含 marketplace 激活，暂不能转换为平铺草稿；现有草稿未更改。',
@@ -67,9 +80,15 @@ const blockerText = {
   ROOT_AGENT_OVERRIDES: ['发布阻断：ROOT_AGENT_OVERRIDES（目标根级 agents 覆盖冲突）', '全局根 agents 与受管 preset 存在冲突，根配置保持原样。可点击“导入原生”吸收根级覆盖，或先清理目标文件中的根级冲突键后再预览。', '前往导入原生', openImport],
   STALE_PREVIEW: ['快照已到期：STALE_PREVIEW', '预览已过期或发布格式已更新；请重新生成预览。旧操作只能查询结果。', '重新生成预览', openPreview],
   UNSAFE_OR_UNAVAILABLE_TARGET: ['发布阻断：目标不可用或不安全', '服务端未绑定可写目标，不能生成预览或发布。', '打开原始 JSONC', openRawModal],
-  OPERATION_PENDING: ['发布结果待查询', '上一次发布结果未确认；在查询到结果前不会再次发布。', '查询状态', queryOperation],
+  OPERATION_PENDING: ['发布结果待查询', '有发布操作的结果尚未确认；查询到结果前不会再次发布。', '查询状态', queryOperations],
   TARGET_MISMATCH: ['发布阻断：预览目标不可用', '预览返回的目标标识缺失或不一致，不能发布；请重新生成预览。', '重新生成预览', openPreview],
   FIELD_DRAFTS: ['存在未完成的字段输入', '以下输入未写入草稿；请取消或修正后再发布。', null],
+  // A service that still demands attestations predates the machine checks. This panel never
+  // checks, sends or pretends to satisfy them: the preview cannot be published from here.
+  LEGACY_CONFIRMATIONS: ['服务端仍要求逐项确认：LEGACY_CONFIRMATIONS', '当前 omo-coworkers 扩展服务返回了旧版确认清单，本页面不会代为勾选或提交确认。请更新或重新加载 omo-coworkers 扩展服务后重新生成预览。', null],
+  CHECK_FAILED: ['自动检查未通过：CHECK_FAILED', '预览所列检查项中存在未通过项；服务端写入前会再次执行同样的检查。请处理对应阻断后重新生成预览。', null],
+  CHECKS_MISSING: ['服务端未返回自动检查结果：CHECKS_MISSING', '当前 omo-coworkers 扩展服务既没有返回旧版确认清单，也没有返回自动检查结果；本页面无法判断能否发布。请更新或重新加载 omo-coworkers 扩展服务后重新生成预览。', null],
+  RECOVERY_STORAGE: ['无法读取发布恢复记录：RECOVERY_STORAGE', '宿主存储不可用或读取失败；在恢复记录可读之前不会发布，以免产生无法追踪的写入。', '重新读取', restoreOperations],
 }
 
 function call(method, path, body) {
@@ -169,16 +188,15 @@ function renderStatus() {
   $('draft-status-badge').textContent = text
   setTone($('draft-status-badge'), tone)
   const tabBadge = $('settings-badge')
-  const required = preview ? [...new Set(preview.requiredConfirmations || [])] : []
-  if (operation) { tabBadge.textContent = '待查询'; setTone(tabBadge, 'error') }
+  const checks = Array.isArray(preview?.checks) ? preview.checks : []
+  const failed = checks.filter(item => item.status === 'failed').length
+  const blocked = blockers()
+  if (operationBusy || operations.length) { tabBadge.textContent = operationBusy ? '发布中…' : '待查询'; setTone(tabBadge, 'error') }
   else if (applied) { tabBadge.textContent = '已写入 · 待重载'; setTone(tabBadge, 'success') }
-  else if (preview && preview.blockers?.length) { tabBadge.textContent = preview.blockers[0]; setTone(tabBadge, 'error') }
+  else if (blocked.length) { tabBadge.textContent = blocked.includes('FIELD_DRAFTS') ? '未完成字段输入' : blocked[0]; setTone(tabBadge, 'error') }
   else if (preview && !usablePreview(preview)) { tabBadge.textContent = '快照到期'; setTone(tabBadge, 'error') }
-  else if (preview) {
-    const count = required.filter(key => acknowledgements.has(key)).length
-    tabBadge.textContent = `${count}/${required.length} 确认`
-    setTone(tabBadge, required.length && count === required.length ? 'success' : 'warning')
-  } else { tabBadge.textContent = previewError || '待预览'; setTone(tabBadge, previewError ? 'error' : 'warning') }
+  else if (preview && checks.length) { tabBadge.textContent = failed ? `自动检查 ${failed} 项未通过` : '自动检查通过'; setTone(tabBadge, failed ? 'error' : 'success') }
+  else { tabBadge.textContent = previewError || '待预览'; setTone(tabBadge, previewError ? 'error' : 'warning') }
   renderStale()
 }
 function renderStale() {
@@ -727,7 +745,18 @@ function blockers() {
   if (previewError) list.push(previewError)
   if (preview && !usablePreview(preview)) list.push('STALE_PREVIEW')
   for (const code of preview?.blockers || []) list.push(code)
-  if (operation || operationBusy) list.push('OPERATION_PENDING')
+  // A service that still lists attestations gets none from here (see LEGACY_CONFIRMATIONS).
+  if (preview?.requiredConfirmations?.length) list.push('LEGACY_CONFIRMATIONS')
+  // A failed check blocks even when the service forgot to list it, and a preview without any
+  // check result comes from neither the old nor the current service: it cannot be judged here.
+  if (preview) {
+    if (preview.checks?.some?.(item => item.status === 'failed')) list.push('CHECK_FAILED')
+    if (!Array.isArray(preview.checks) || !preview.checks.length) list.push('CHECKS_MISSING')
+  }
+  // Publishing waits until the durable recovery list has been read: an unreadable record
+  // may name an operation whose result is still unknown.
+  if (!recoveryReady) list.push('RECOVERY_STORAGE')
+  if (operations.length || operationBusy) list.push('OPERATION_PENDING')
   if (!memory().settings.allowGlobalWrites) list.push('READ_ONLY')
   if (fieldDrafts.size) list.push('FIELD_DRAFTS')
   if (preview && !previewTarget()) list.push('TARGET_MISMATCH')
@@ -841,39 +870,66 @@ function renderPreviewState() {
     $('preview-blocker-actions').replaceChildren(...(text[2] ? [button(document, text[2], { variant: 'primary', className: 'oc-btn-xs', onClick: text[3] })] : blocked.includes('FIELD_DRAFTS') ? [button(document, '查看未完成输入', { className: 'oc-btn-xs', onClick: () => $('pending-drafts-list').scrollIntoView?.() })] : []))
     bannerNode.hidden = false
   }
-  renderConfirmations()
+  renderChecks()
   $('preview-generate-btn').disabled = !canGenerate()
   renderStatus()
 }
-function renderConfirmations() {
+// Read-only results of the service's machine checks plus its reminders. There is nothing to
+// tick: the publish button follows the checks and the blockers, and the service re-runs the
+// same checks under its lock before writing.
+function renderChecks() {
   const box = $('confirmations-list')
+  const checks = Array.isArray(preview?.checks) ? preview.checks : []
+  const failed = checks.filter(item => item.status === 'failed')
   box.replaceChildren()
-  const required = preview ? [...new Set(preview.requiredConfirmations || [])] : []
-  const blocked = blockers().length > 0
+  if (!preview) box.append(h(document, 'div', { class: 'oc-field-hint', text: '尚未生成发布预览。' }))
+  else if (!checks.length) box.append(h(document, 'div', { class: 'oc-field-hint', text: preview.requiredConfirmations?.length ? '服务端返回了旧版确认清单，没有自动检查结果。' : '服务端未返回自动检查结果。' }))
+  for (const item of checks) box.append(h(document, 'div', { class: 'oc-row', 'data-check': item.code },
+    badge(document, item.status === 'passed' ? '通过' : '未通过', item.status === 'passed' ? 'success' : 'error'),
+    h(document, 'span', { text: checkLabels[item.code] || '服务端检查项' }),
+    h(document, 'code', { class: 'oc-badge', text: item.code })))
+  const progress = $('confirm-progress-badge')
+  if (!preview) { progress.textContent = '等待预览'; setTone(progress, '') }
+  else if (!checks.length) { progress.textContent = '无检查结果'; setTone(progress, 'warning') }
+  else { progress.textContent = failed.length ? `自动检查 ${failed.length} 项未通过` : `自动检查 ${checks.length} 项通过`; setTone(progress, failed.length ? 'error' : 'success') }
+  renderWarnings()
+  const blocked = blockers()
   const usable = preview ? usablePreview(preview) : false
-  for (const key of required) {
-    box.append(h(document, 'button', {
-      class: 'oc-check', type: 'button', role: 'checkbox', 'aria-checked': String(acknowledgements.has(key)), disabled: blocked || !usable, 'data-key': key,
-      onclick: () => {
-        if (blocked || !usable) return
-        if (acknowledgements.has(key)) acknowledgements.delete(key); else acknowledgements.add(key)
-        renderConfirmations()
-        renderStatus()
-      },
-    },
-      h(document, 'span', { class: 'oc-check-box', 'aria-hidden': 'true' }, '✓'),
-      h(document, 'span', { class: 'oc-check-text' }, h(document, 'span', { class: 'oc-check-label' }, `${labels[key] || `我确认服务端风险项：${key}`} `, h(document, 'code', { class: 'oc-badge', text: key })))))
-  }
-  if (!required.length) box.append(h(document, 'div', { class: 'oc-field-hint', text: preview ? '服务端未要求额外确认项。' : '尚未生成发布预览。' }))
-  const count = required.filter(key => acknowledgements.has(key)).length
-  $('confirm-progress-badge').textContent = `已确认 ${count} / ${required.length}`
-  setTone($('confirm-progress-badge'), required.length && count === required.length && !blocked ? 'success' : '')
-  $('publish-exec-btn').disabled = !(preview && usable && !blocked && count === required.length && !busy())
+  $('publish-exec-btn').disabled = !(preview && usable && !blocked.length && !busy())
   $('publish-hint-text').textContent = !preview ? (previewError ? `预览未生成：${previewError}` : '尚未生成发布预览')
     : !usable ? '快照已到期，请重新生成预览'
-      : blockers().length ? `存在阻断项 (${blockers().join(', ')})，无法发布`
-        : count < required.length ? `请逐项勾选全部 ${required.length} 条服务端确认项后启用发布`
-          : '全部确认项已勾选；发布固定快照，写入后需手动重载。'
+      : blocked.length ? `存在阻断项 (${blocked.join(', ')})，无法发布`
+        : failed.length ? '自动检查未全部通过，无法发布'
+          : '自动检查已通过：发布固定快照，写入后需手动重载。'
+}
+// Reminders the service cannot verify, and every recovery handle this page still owes a result for.
+function renderWarnings() {
+  const box = $('publication-warnings')
+  const rows = []
+  for (const item of Array.isArray(preview?.warnings) ? preview.warnings : []) rows.push(h(document, 'div', { class: 'oc-row', 'data-warning': item.code },
+    badge(document, warningLabels[item.code] || '提醒', 'warning'),
+    h(document, 'span', { class: 'oc-small', text: item.message })))
+  for (const handle of operations) {
+    const state = { pending: '发布中', unknown: '未确认', conflict: '冲突', applied: '已写入' }[handle.state] || '待查询'
+    const note = handle.code === 'NOT_FOUND' ? '服务端没有该编号的记录；结果无法确认，保留编号，不会重发。'
+      : handle.state === 'conflict' ? '目标发生冲突；不覆盖、不自动重试，请核对目标文件。'
+        : handle.state === 'unknown' ? '结果未知；不会自动重试发布。' : '结果尚未确认；查询前不会再次发布。'
+    rows.push(h(document, 'div', { class: 'oc-row', 'data-operation': handle.operationId },
+      badge(document, state, handle.state === 'applied' ? 'success' : 'warning'),
+      h(document, 'code', { class: 'mono oc-small', text: handle.operationId }),
+      h(document, 'span', { class: 'oc-small oc-muted', text: note }),
+      h(document, 'span', { class: 'oc-spacer' }),
+      button(document, '查询状态', { variant: 'ghost', className: 'oc-btn-xs', onClick: queryOperations })))
+  }
+  if (!recoveryReady) rows.push(h(document, 'div', { class: 'oc-row', 'data-warning': 'RECOVERY_STORAGE' },
+    badge(document, '存储不可用', 'error'),
+    h(document, 'span', { class: 'oc-small', text: `无法读取宿主存储中的发布恢复记录（${recoveryError || 'STORAGE_UNAVAILABLE'}）；读取成功前不会发布。` }),
+    button(document, '重新读取', { variant: 'ghost', className: 'oc-btn-xs', onClick: restoreOperations })))
+  for (const key of recoveryInvalid) rows.push(h(document, 'div', { class: 'oc-row', 'data-warning': 'INVALID_RECORD' },
+    badge(document, '无法识别的记录', 'error'),
+    h(document, 'span', { class: 'oc-small', text: `宿主存储记录 ${key} 不是有效的发布恢复记录；已原样保留，未查询。` })))
+  box.replaceChildren(...rows)
+  box.hidden = rows.length === 0
 }
 function renderPendingDrafts() {
   const box = $('pending-drafts-list')
@@ -914,7 +970,6 @@ async function openPreview() {
   const stale = reason => {
     previewError = 'STALE_PREVIEW'
     preview = null
-    acknowledgements.clear()
     toast('warning', '预览未采用', `${reason}请重新生成预览；本页输入已保留。`)
   }
   try {
@@ -923,7 +978,6 @@ async function openPreview() {
     // sourceHash is the server hash of the compiled text; it must equal the saved draft hash of N.
     else if (typeof next.sourceHash === 'string' && savedHash && next.sourceHash !== savedHash) stale('服务端预览编译的原文与固定修订的已保存原文不一致。')
     else {
-      if (preview?.previewId !== next.previewId) acknowledgements.clear()
       preview = next
       previewText = savedText
       previewError = ''
@@ -931,84 +985,137 @@ async function openPreview() {
   } catch (e) {
     previewError = error(e)
     preview = null
-    acknowledgements.clear()
   } finally {
     previewBusy = false
   }
   renderSettings()
   renderStatus()
 }
-// ---- pending operation handle (one shared localStorage record) ----
-// Stored forms: the current bare operation id, or the legacy JSON.stringify({ operationId }) written by
-// the previous panel version. The service only knows ids matching [A-Za-z0-9_-]{8,128}
-// (native-workbench.mjs:11; GET route in service/main.mjs:40), so anything else is reported, never queried.
-const OPERATION_ID = /^[A-Za-z0-9_-]{8,128}$/
-function parseStoredOperation(text) {
-  if (typeof text !== 'string') return null
-  const trimmed = text.trim()
-  if (OPERATION_ID.test(trimmed)) return trimmed
+// ---- publication recovery (one durable handle per operation; see recovery.js) ----
+// The host bridge is the only durable store; window.localStorage can be blocked in the sandboxed
+// panel and is read only for the legacy record older versions left there.
+function ensureRecovery() {
+  if (recovery) return
+  let store = null
+  // Reading the identifier itself throws in a sandboxed iframe: that only means "no legacy record".
+  try { store = localStorage ?? null } catch { store = null }
+  recovery = createRecovery({ storage: host?.storage, legacy: createLegacy(store) })
+}
+// Restored handles are QUERY-ONLY: each result is unknown, so nothing is ever re-sent, and a new
+// publish waits until every handle has been resolved.
+async function restoreOperations() {
+  ensureRecovery()
+  // A publish in flight owns its unsaved-or-saved handle; re-reading the list meanwhile must not
+  // replace the page's handle list under it (the button stays closed until the read is repeated).
+  if (operationBusy) return
+  // The legacy record is read best-effort: an unusable one is reported and left untouched, and it
+  // never keeps the host store from being read or a later publish from being saved.
+  const legacyRaw = recovery.legacy.raw()
+  const legacyId = parseLegacyOperation(legacyRaw ?? '')
+  const unusableLegacy = Boolean(legacyRaw && !legacyId)
+  operations = legacyId ? [{ legacy: true, operationId: legacyId, revision: null, state: 'unknown', runtime: 'pending', code: null }] : []
+  recoveryError = ''
+  recoveryInvalid = []
   try {
-    const parsed = JSON.parse(trimmed)
-    const id = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed.operationId : null
-    return typeof id === 'string' && OPERATION_ID.test(id) ? id : null
-  } catch { return null }
+    const { handles, invalid } = await recovery.list()
+    recoveryInvalid = invalid
+    for (const item of handles) if (!operations.some(item2 => item2.operationId === item.operationId)) {
+      operations.push({ key: item.key, operationId: item.operationId, revision: item.revision, state: 'unknown', runtime: 'pending', code: null })
+    }
+    recoveryReady = true
+  } catch (e) {
+    // The list could not be read. Nothing is dropped and nothing stands in for it in memory:
+    // publishing simply stays closed until a later read succeeds.
+    recoveryReady = false
+    recoveryError = e?.message || 'STORAGE_UNAVAILABLE'
+  }
+  if (operations.length) toast('warning', '上次发布结果待查询', `${operations.map(item => item.operationId).join('、')}；不会自动重试发布，查询到结果前不能再次发布。`, [['查询状态', queryOperations, 'primary']])
+  else if (unusableLegacy) toast('error', '无法识别的发布恢复记录', '本地保存的旧版发布恢复编号格式无效，未发起查询；原记录保持不变。')
+  if (queue) { renderSettings(); renderStatus() }
 }
-function readStoredOperation() { try { return localStorage.getItem(operationStorageKey) } catch { return null } }
-// Remove the shared record only while it still holds THIS id: a late result for an older operation
-// must never delete a newer id that another page (or a later publish) stored meanwhile.
-function clearStoredOperation(id) {
-  try { if (parseStoredOperation(readStoredOperation()) === id) localStorage.removeItem(operationStorageKey) } catch {}
+// Forgets this one handle and removes exactly its own record. Other handles are untouched.
+async function forget(handle) {
+  operations = operations.filter(item => item !== handle)
+  try {
+    if (handle.legacy) recovery.legacy.remove(handle.operationId)
+    else if (handle.key) await recovery.remove(handle)
+  } catch (e) {
+    // The result is known, but the durable record stayed: it comes back on the next load as an
+    // already-resolved handle and is queried again — never re-sent.
+    toast('warning', '恢复记录未能清除', `发布结果已确认，但本地恢复编号 ${handle.operationId} 未能删除；下次加载会再次查询该编号（不会重发）。`)
+  }
 }
-function handleOperation(result, id) {
-  if (operation?.operationId !== id) return
-  if (result?.operationId !== id) { toast('error', '返回编号不匹配', '发布结果仍未确认；保留恢复编号。', [['查询状态', queryOperation, 'primary']]); return }
-  if (result.state !== 'applied') {
-    operation = result
-    toast('warning', result.state === 'conflict' ? '目标发生冲突' : '发布结果待确认', `${result.state === 'conflict' ? '不覆盖、不自动重试，' : '不会自动重试，'}请保留恢复编号 ${id} 并核对目标。`, [['查询状态', queryOperation, 'primary']])
+async function handleOperation(result, handle) {
+  if (!handle || !operations.includes(handle)) return
+  if (result?.operationId !== handle.operationId) {
+    handle.state = 'unknown'
+    toast('error', '返回编号不匹配', '发布结果仍未确认；恢复编号已保留。', [['查询状态', queryOperations, 'primary']])
     return
   }
-  operation = null
-  clearStoredOperation(id)
-  applied = true
-  toast('success', '所列配置变更已写入 · 待手动重载', '独立资源与运行态另行确认。')
-}
-async function queryOperation() {
-  const id = operation?.operationId
-  if (!id) return
-  try {
-    const result = await call('GET', `/workbench/operations/${id}`)
-    handleOperation(result.operation, id)
-  } catch (e) {
-    toast('warning', '结果仍未确认', '保留恢复编号，不会自动重试发布。', [['查询状态', queryOperation, 'primary']])
+  handle.state = result.state
+  handle.runtime = result.runtime
+  handle.code = result.code
+  if (result.state === 'applied') {
+    await forget(handle)
+    applied = true
+    toast('success', '所列配置变更已写入 · 待手动重载', '独立资源与运行态另行确认。')
+    return
   }
-  renderStatus()
-  renderPreviewState()
+  toast('warning', result.state === 'conflict' ? '目标发生冲突' : '发布结果待确认', `${result.state === 'conflict' ? '不覆盖、不自动重试，' : '不会自动重试，'}请保留恢复编号 ${handle.operationId} 并核对目标。`, [['查询状态', queryOperations, 'primary']])
+}
+// Queries every outstanding handle by its own id. Nothing is ever re-sent, and a query that
+// fails or comes back NOT_FOUND leaves the handle in place with its result still unknown.
+async function queryOperations() {
+  for (const handle of [...operations]) {
+    try {
+      const result = await call('GET', `/workbench/operations/${handle.operationId}`)
+      await handleOperation(result.operation, handle)
+    } catch (e) {
+      handle.code = e?.code === 'NOT_FOUND' ? 'NOT_FOUND' : handle.code
+      toast('warning', '结果仍未确认', `恢复编号 ${handle.operationId}：${e?.message || '无法查询'}。编号已保留，不会自动重试发布。`)
+    }
+  }
+  if (queue) { renderSettings(); renderStatus() }
 }
 async function publish() {
-  if (!preview || !usablePreview(preview) || operation || operationBusy) return
-  const required = [...new Set(preview.requiredConfirmations || [])]
-  if (required.some(key => !acknowledgements.has(key)) || blockers().length) return
+  // Single flight: the lock is taken before the first await, so consecutive clicks cannot
+  // create a second id or a second request.
+  if (!preview || !usablePreview(preview) || operationBusy || operations.length || !recoveryReady) return
+  if (blockers().length) return
   // The posted targetId comes from the same value the review area displays (see previewTarget()).
   const target = previewTarget()
   if (!target) { toast('error', '发布目标不可用', '预览返回的目标标识缺失或不一致；未发送请求，请重新生成预览。'); return }
-  const body = { operationId: crypto.randomUUID(), previewId: preview.previewId, revision: preview.revision, diffDigest: preview.diffDigest, targetId: target.targetId, confirmations: required }
-  try { localStorage.setItem(operationStorageKey, body.operationId) } catch { toast('error', '无法保留发布恢复编号，未发送请求。'); return }
-  operation = { operationId: body.operationId, revision: preview.revision, state: 'pending', runtime: 'pending', code: null }
   operationBusy = true
   renderStatus()
   renderPreviewState()
+  // No attestations are sent: the service gates the write with its own machine checks.
+  const body = { operationId: crypto.randomUUID(), previewId: preview.previewId, revision: preview.revision, diffDigest: preview.diffDigest, targetId: target.targetId, confirmations: [] }
+  const handle = { operationId: body.operationId, revision: body.revision, state: 'pending', runtime: 'pending', code: null }
+  try {
+    // Durable handle first: a write that could not be traced afterwards is never started.
+    Object.assign(handle, await recovery.save(body.operationId, body.revision))
+  } catch (e) {
+    // Only this unsent, in-memory handle is dropped; every stored recovery record is untouched.
+    operationBusy = false
+    toast('error', '无法保留发布恢复编号，未发送请求。', `${e?.message === 'STORAGE_UNAVAILABLE' ? '宿主存储不可用' : e?.message || '宿主存储写入失败'}；本页预览与草稿保持不变。`)
+    renderSettings()
+    renderStatus()
+    return
+  }
+  operations.push(handle)
   try {
     const result = await call('POST', '/workbench/operations', body)
-    handleOperation(result.operation, body.operationId)
+    await handleOperation(result.operation, handle)
   } catch (e) {
     if (e.disposition?.operationStarted === false) {
-      // The request provably never started: this page's own handle may be dropped.
-      operation = null
-      clearStoredOperation(body.operationId)
+      // The request provably never started: this page's own unsent handle may be dropped.
       preview = null
-      acknowledgements.clear()
       toast('error', '本次未提交发布', `${e.message}本页原文仍保留，请重新预览。`)
-    } else toast('warning', '发布结果未知；不会自动重试', '已保留恢复编号，可查询状态。', [['查询状态', queryOperation, 'primary']])
+      await forget(handle)
+    } else {
+      handle.state = 'unknown'
+      toast('warning', '发布结果未知；不会自动重试', `已保留恢复编号 ${body.operationId}，可查询状态。`, [['查询状态', queryOperations, 'primary']])
+    }
   } finally {
     operationBusy = false
   }
@@ -1181,19 +1288,6 @@ async function applyDirectory() {
   const outcome = await selectContext(directory || null, { notify: true })
   if (outcome === 'applied') toast('info', '已应用目录', `后续目录建议按 ${contextDirectory || '未绑定目录'} 作用域探测。`)
 }
-function restoreOperation() {
-  const stored = readStoredOperation()
-  if (typeof stored !== 'string' || stored === '') return
-  const id = parseStoredOperation(stored)
-  if (!id) {
-    // Unknown record: it is reported and left in place (never silently dropped or overwritten).
-    toast('error', '无法识别的发布恢复记录', '本地保存的发布恢复编号格式无效，未发起查询；原记录保持不变。', [])
-    return
-  }
-  // A restored handle is QUERY-ONLY: the result is unknown, so nothing is ever re-sent.
-  operation = { operationId: id, revision: null, state: 'unknown', runtime: 'pending', code: null }
-  toast('warning', '上次发布结果待查询', `恢复编号 ${id}；不会自动重试发布。`, [['查询状态', queryOperation, 'primary']])
-}
 
 async function init() {
   bind()
@@ -1202,7 +1296,9 @@ async function init() {
   host.onDirectory?.(directory => selectContext(directory))
   try { snapshot = await call('GET', '/workbench') } catch (e) { error(e); $('draft-status-badge').textContent = '未连接'; setTone($('draft-status-badge'), 'error'); return }
   queue = createDraftQueue(snapshot, body => call('PATCH', '/workbench/draft', body), stateChanged)
-  restoreOperation()
+  // Not awaited: the panel renders at once with publishing closed, and restoreOperations() re-renders
+  // once the durable recovery list has been read (or reports why it could not be).
+  restoreOperations()
   renderAll()
   refreshCatalog()
   setInterval(() => { renderPreviewState(); if (!refreshing) refreshCatalog() }, 15000)

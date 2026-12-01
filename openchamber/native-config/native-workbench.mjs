@@ -14,10 +14,26 @@ const exact = (value, keys) => value && typeof value === 'object' && !Array.isAr
   Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
 const settingsValid = value => exact(value, ['allowGlobalWrites', 'claudeGuardEnabled']) &&
   Object.values(value).every(item => typeof item === 'boolean');
-const authority = ['managedPresetWrite', 'nativeCandidateRoot', 'defaultManagedHost', 'workPaused', 'overwriteAuthority', 'userConsent'];
-const confirmations = (settings, behavior) => [...authority,
-  ...(settings.claudeGuardEnabled !== behavior.claudeGuardEnabled ? ['guardChange'] : []),
-  ...(settings.claudeGuardEnabled && !behavior.claudeGuardEnabled ? ['guardEnable'] : [])];
+// Publication is gated by machine checks the service runs itself. The client
+// shows their results read-only and never echoes an attestation back, so a
+// preview record from another authorization format is refused before the WAL.
+const PREVIEW_FORMAT = 7;
+const CHECKS = ['sourceValidated', 'candidateCompiled', 'targetBound', 'promptAssetsChecked', 'behaviorReadable', 'recoveryClear', 'writeSwitch'];
+const CHECK_BLOCKER = { recoveryClear: 'RECOVERY_REQUIRED', writeSwitch: 'READ_ONLY' };
+const OPERATION_FILE = /^operation-[A-Za-z0-9_-]+\.json$/;
+// Call only after the throwing steps (target, behavior, compile, assets) all
+// succeeded, so every `passed` below is a result the service really produced.
+const checks = (settings, unresolved) => CHECKS.map(code => ({ code,
+  status: code === 'recoveryClear' && unresolved || code === 'writeSwitch' && !settings.allowGlobalWrites ? 'failed' : 'passed' }));
+// What the service cannot prove from here stays a reminder: never reported as
+// verified, and never a reason to demand a human attestation.
+const warnings = (settings, behavior) => [
+  { code: 'RUNTIME_BINDING_UNVERIFIED', message: '服务端无法验证运行中的 OpenCode 实例是否绑定当前目录；写入后需手动重载。' },
+  { code: 'WORK_PAUSED_UNVERIFIED', message: '服务端无法验证其他配置修改是否已暂停；请确认没有其他进程正在修改目标文件。' },
+  { code: 'MANUAL_RELOAD_REQUIRED', message: '写入不会热生效：手动重载后运行态才使用新配置。' },
+  ...(settings.claudeGuardEnabled === behavior.claudeGuardEnabled ? [] : [{ code: settings.claudeGuardEnabled ? 'GUARD_ENABLE' : 'GUARD_DISABLE',
+    message: settings.claudeGuardEnabled ? '本次发布会启用 Claude 外部代理护栏（独立的本地行为设置，不改原生配置）。' : '本次发布会关闭 Claude 外部代理护栏（独立的本地行为设置，不改原生配置）。' }]),
+];
 const guardChanges = (settings, behavior) => settings.claudeGuardEnabled === behavior.claudeGuardEnabled ? [] :
   [{ keys: ['@metadata', 'claudeGuardEnabled'], kind: 'changed', before: behavior.claudeGuardEnabled, after: settings.claudeGuardEnabled }];
 const clone = value => structuredClone(value);
@@ -221,6 +237,11 @@ export class NativeWorkbench {
   }
   importNative(body) { return this.replace(body, 'native'); }
   resetDefaults(body) { return this.replace(body, 'defaults'); }
+  // Caller holds the state lock; operation records are written under it too.
+  unresolvedOperations() {
+    return fs.readdirSync(this.directory).filter(name => OPERATION_FILE.test(name))
+      .some(name => ['pending', 'unknown'].includes(this.read(name)?.state));
+  }
   preview(body) {
     if (!exact(body, ['revision', 'mode']) || body.mode !== 'publish') fail('INVALID_REQUEST');
     return this.disk.withLock(() => {
@@ -229,16 +250,16 @@ export class NativeWorkbench {
       if (behavior.source === 'blocked') fail('UNSAFE_PATH');
       const candidate = compilePreset(text, target.text);
       const changes = [...diff(candidate.before, candidate.config), ...guardChanges(meta.settings, behavior)], assets = this.assets(candidate.text);
-      const requiredConfirmations = confirmations(meta.settings, behavior);
-      const p = { format: 6, previewId: crypto.randomUUID(), revision: meta.revision, text, sourceHash: hash(text),
+      const results = checks(meta.settings, this.unresolvedOperations());
+      const p = { format: PREVIEW_FORMAT, previewId: crypto.randomUUID(), revision: meta.revision, text, sourceHash: hash(text),
         candidateHash: hash(candidate.text), diffDigest: digest({ changes, assets, candidateHash: hash(candidate.text), settings: meta.settings }),
-        assets, settings: meta.settings, requiredConfirmations,
+        assets, settings: meta.settings, requiredConfirmations: [], checks: results, warnings: warnings(meta.settings, behavior),
         target: { path: target.path, relative: target.relative, targetId: target.targetId, rootId: target.rootId, snapshot: target.snapshot },
         beforeHash: hash(target.text), behaviorRevision: behavior.revision, expiresAt: this.now() + 86400000 };
       this.put('preview.json', p);
       const { text: source, target: bound, beforeHash, behaviorRevision, settings, format, ...visible } = p;
       return { ok: true, mode: 'publish', ...visible, changes, writeTarget: { path: bound.path, targetId: bound.targetId },
-        blockers: meta.settings.allowGlobalWrites ? [] : ['READ_ONLY'] };
+        blockers: [...new Set(results.filter(item => item.status === 'failed').map(item => CHECK_BLOCKER[item.code]))] };
     }, true);
   }
   operation(body) {
@@ -248,18 +269,27 @@ export class NativeWorkbench {
       const prior = this.read(`operation-${body.operationId}.json`), requestHash = digest(body);
       if (prior) { if (prior.requestHash !== requestHash) fail('OPERATION_MISMATCH'); return this.statusLocked(body.operationId); }
       const { meta } = this.readState(); if (!meta.settings.allowGlobalWrites) fail('READ_ONLY');
-      const records = fs.readdirSync(this.directory).filter(name => /^operation-[A-Za-z0-9_-]+\.json$/.test(name));
+      const records = fs.readdirSync(this.directory).filter(name => OPERATION_FILE.test(name));
       if (records.length >= 128) fail('CAPACITY');
       if (records.some(name => ['pending', 'unknown'].includes(this.read(name)?.state))) fail('RECOVERY_REQUIRED');
       const p = this.read('preview.json');
       if (!exact(p, ['format', 'previewId', 'revision', 'text', 'sourceHash', 'candidateHash', 'diffDigest', 'assets', 'settings',
-        'requiredConfirmations', 'target', 'beforeHash', 'behaviorRevision', 'expiresAt']) ||
+        'requiredConfirmations', 'checks', 'warnings', 'target', 'beforeHash', 'behaviorRevision', 'expiresAt']) ||
         !settingsValid(p.settings) || !Number.isSafeInteger(p.revision) || p.revision < 0 || p.revision > meta.revision ||
         !Number.isSafeInteger(p.expiresAt) || typeof p.text !== 'string' ||
-        !exact(p.target, ['path', 'relative', 'targetId', 'rootId', 'snapshot']) || !Array.isArray(p.requiredConfirmations) ||
-        p.format !== 6 || p.previewId !== body.previewId || p.revision !== body.revision ||
+        !exact(p.target, ['path', 'relative', 'targetId', 'rootId', 'snapshot']) ||
+        !Array.isArray(p.requiredConfirmations) || p.requiredConfirmations.length !== 0 ||
+        !Array.isArray(p.checks) || p.checks.some(item => !exact(item, ['code', 'status']) || !CHECKS.includes(item.code) || !['passed', 'failed'].includes(item.status)) ||
+        !Array.isArray(p.warnings) || p.warnings.some(item => !exact(item, ['code', 'message']) || typeof item.code !== 'string' || typeof item.message !== 'string') ||
+        // A preview that lists a failed check is never publishable, whatever the draft settings
+        // are now: the checks are recomputed below from the preview's own settings, so a failed
+        // write switch would otherwise agree with itself once the switch had been turned on.
+        p.checks.some(item => item.status === 'failed') ||
+        p.format !== PREVIEW_FORMAT || p.previewId !== body.previewId || p.revision !== body.revision ||
         p.diffDigest !== body.diffDigest || p.expiresAt < this.now() || hash(p.text) !== p.sourceHash) fail('STALE_PREVIEW');
       validateSourceText(p.text);
+      // Any echoed attestation means a client built for another authorization
+      // format; it is refused here, before anything is journaled.
       if (p.target.targetId !== body.targetId || digest([...new Set(body.confirmations)].sort()) !== digest([...p.requiredConfirmations].sort())) fail('CONFIRMATION_REQUIRED');
       return this.native.withLock(() => {
         const target = this.target(), behavior = readBehaviorSettings({ root: this.root });
@@ -268,9 +298,11 @@ export class NativeWorkbench {
           behavior.revision !== p.behaviorRevision) fail('CONFLICT');
         const candidate = compilePreset(p.text, target.text);
         const assets = this.assets(candidate.text), changes = [...diff(candidate.before, candidate.config), ...guardChanges(p.settings, behavior)];
-        const required = confirmations(p.settings, behavior);
-        if (hash(candidate.text) !== p.candidateHash || digest(required) !== digest(p.requiredConfirmations) || digest(assets) !== digest(p.assets) ||
-          digest({ changes, assets, candidateHash: hash(candidate.text), settings: p.settings }) !== p.diffDigest) fail('STALE_PREVIEW');
+        // The same machine checks run again under the target lock, right before the WAL.
+        const results = checks(p.settings, this.unresolvedOperations());
+        if (hash(candidate.text) !== p.candidateHash || digest(assets) !== digest(p.assets) ||
+          digest({ changes, assets, candidateHash: hash(candidate.text), settings: p.settings }) !== p.diffDigest ||
+          digest(results) !== digest(p.checks) || digest(warnings(p.settings, behavior)) !== digest(p.warnings)) fail('STALE_PREVIEW');
         const op = { format: 5, operationId: body.operationId, requestHash, revision: p.revision,
           state: 'pending', code: null, nativeHash: p.candidateHash, beforeHash: p.beforeHash,
           path: target.path, relative: target.relative, targetId: target.targetId, rootId: target.rootId, assets,
@@ -283,8 +315,10 @@ export class NativeWorkbench {
             this.native.atomic(asset.path, source.text, 0o600, null);
           }
           this.native.atomic(target.relative, candidate.text, target.snapshot?.mode ?? 0o600, target.snapshot);
+          // The draft switch is the explicit setting and the preview listed the
+          // change; publishing it is the deliberate intent the behavior API needs.
           if (behavior.claudeGuardEnabled !== op.guard) updateBehaviorSettings({ root: this.root,
-            revision: behavior.revision, claudeGuardEnabled: op.guard, confirmEnable: body.confirmations.includes('guardEnable') });
+            revision: behavior.revision, claudeGuardEnabled: op.guard, confirmEnable: op.guard });
           return this.statusLocked(op.operationId);
         } catch { op.state = 'unknown'; op.code = 'RECOVERY_REQUIRED'; this.put(`operation-${op.operationId}.json`, op); return this.publicOperation(op); }
       }, true);

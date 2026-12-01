@@ -54,10 +54,6 @@
       "skills": [],
       "mcps": []
     },
-    "councillor": {
-      "model": "openai/gpt-6-astra",
-      "variant": "xhigh"
-    },
     "document-writer": {
       "model": "magpie/auto/gemini-4-hydrogen",
       "variant": "high",

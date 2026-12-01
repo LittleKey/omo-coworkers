@@ -778,6 +778,17 @@ code.oc-badge { font-family: var(--oc-mono); font-size: 0.8571rem; }
 .oc-check-label { font-size: 0.9286rem; font-weight: 500; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .oc-check-desc { font-size: 0.8571rem; color: var(--oc-muted); }
 
+/* Read-only publication reminders */
+.oc-publication-warnings {
+  gap: 6px;
+  padding: 9px 12px;
+  border-radius: var(--oc-radius-control);
+  background: var(--oc-warning-bg);
+  color: var(--oc-warning-text);
+  font-size: 0.8571rem;
+  overflow-wrap: anywhere;
+}
+
 /* Publish Diff Tree */
 .oc-diff-scope {
   border: 1px solid var(--oc-border);

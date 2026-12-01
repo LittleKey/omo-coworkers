@@ -242,11 +242,10 @@ test('preview/private WAL never persist global credentials or candidate/diff; op
   const { wb, file, directory, preview } = fixture(target, defaults);
   const { p, request } = preview();
   const stored = wb.read('preview.json');
-  assert.equal(stored.format, 6); assert.equal(stored.text, defaults); assert.equal(stored.sourceHash, hash(defaults));
+  assert.equal(stored.format, 7); assert.equal(stored.text, defaults); assert.equal(stored.sourceHash, hash(defaults));
   assert.notEqual(stored.sourceHash, stored.candidateHash);
   assert.equal(JSON.stringify(p).includes(secret), false);
-  assert.equal(p.requiredConfirmations.includes('managedPresetWrite'), true);
-  assert.equal(p.requiredConfirmations.includes('wholeFileOverwrite'), false);
+  assert.deepEqual(p.requiredConfirmations, []);
   const inspect = folder => {
     for (const entry of fs.readdirSync(folder, { withFileTypes: true })) {
       const file = path.join(folder, entry.name);
