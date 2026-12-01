@@ -104,10 +104,25 @@
       <button id="toggle-claude-guard" type="button" class="oc-check" role="switch" aria-checked="false">
         <span class="oc-switch-track" aria-hidden="true"></span>
         <span class="oc-check-text">
-          <span class="oc-check-label">启用 Claude 外部代理护栏 <code class="oc-badge">@metadata.claudeGuardEnabled</code></span>
-          <span class="oc-check-desc">仅影响本地护栏行为元数据，不写入 OMO 原生 presets/agents；变更时在预览中单独展示并触发服务端 guardChange 确认。</span>
+          <span class="oc-check-label">启用 Claude 外部代理护栏</span>
+          <span class="oc-check-desc">控制 Claude 外部代理护栏。发布后需重载 OpenCode 才能应用；当前运行状态尚未确认。</span>
         </span>
       </button>
+      <button id="settings-vibeguard-toggle" type="button" class="oc-check" role="switch" aria-checked="false">
+        <span class="oc-switch-track" aria-hidden="true"></span>
+        <span class="oc-check-text">
+          <span class="oc-check-label">启用 Vibeguard 敏感信息保护</span>
+          <span class="oc-check-desc">按规则在发送前隐藏敏感信息，并在返回内容中还原。发布后需重载 OpenCode 才能应用；当前运行状态尚未确认。</span>
+        </span>
+      </button>
+      <button id="settings-stale-reasoning-toggle" type="button" class="oc-check" role="switch" aria-checked="false">
+        <span class="oc-switch-track" aria-hidden="true"></span>
+        <span class="oc-check-text">
+          <span class="oc-check-label">启用过期推理兼容处理</span>
+          <span class="oc-check-desc">历史推理内容失效时，尝试兼容处理以继续对话。发布后需重载 OpenCode 才能应用；当前运行状态尚未确认。</span>
+        </span>
+      </button>
+      <p class="oc-field-hint">以上三项开关先保存到私有草稿。生成发布预览并通过自动检查后，点击「发布到目标配置」完成发布。</p>
     </div>
 
     <div class="oc-card">

@@ -6,6 +6,7 @@ import { createModelCatalog } from '../openchamber/service/model-catalog.mjs';
 import { createService } from '../openchamber/service/main.mjs';
 import { modelId } from '../openchamber/panel/model.js';
 import { parse, hash } from '../openchamber/native-config/native-primitives.mjs';
+import { readBehaviorSettings } from '../openchamber/service/behavior-settings.mjs';
 
 const fixtures = path.resolve('.opencode/work/workbench-fixtures');
 fs.mkdirSync(fixtures, { recursive: true, mode: 0o700 });
@@ -63,9 +64,12 @@ test('actual authenticated v5 HTTP source autosave → incremental preset previe
     const text = JSON.stringify(candidate);
     const saved = await call('PATCH', '/workbench/draft', {
       expectedRevision: 0, mutationId: 'integration_save', text,
-      settings: {allowGlobalWrites:true,claudeGuardEnabled:false},
+      settings: {allowGlobalWrites:true,claudeGuardEnabled:false,vibeguardEnabled:true,staleReasoningEnabled:true},
     });
     assert.equal(saved.status, 200);
+    assert.equal(saved.value.settings.vibeguardEnabled, true);
+    assert.equal(saved.value.settings.staleReasoningEnabled, true);
+    assert.equal(readBehaviorSettings({ root }).vibeguardEnabled, false, 'private autosave does not activate the feature');
     assert.equal(fs.readFileSync(file, 'utf8'), before);
     assert.equal(fs.existsSync(path.join(root, 'oh-my-opencode-slim/oracle_append.md')), false);
     const preview = (await call('POST', '/workbench/preview', { revision: 1, mode: 'publish' })).value;
@@ -88,9 +92,16 @@ test('actual authenticated v5 HTTP source autosave → incremental preset previe
     const applied = await call('POST', '/workbench/operations', request);
     assert.equal(applied.status, 200);
     assert.equal(applied.value.operation.state, 'applied');
+    const behavior = readBehaviorSettings({ root });
+    assert.equal(behavior.claudeGuardEnabled, false);
+    assert.equal(behavior.vibeguardEnabled, true);
+    assert.equal(behavior.staleReasoningEnabled, true);
+    assert.equal(behavior.runtimeConfirmed, false);
+    assert.equal(behavior.reloadRequired, true);
     assert.equal((await call('GET', '/workbench/operations/integration_operation')).value.operation.state, 'applied');
     assert.equal((await call('POST', '/workbench/operations', request)).value.operation.state, 'applied');
     const native = parse(fs.readFileSync(file, 'utf8'));
+    for (const key of ['claudeGuardEnabled', 'vibeguardEnabled', 'staleReasoningEnabled']) assert.equal(JSON.stringify(native).includes(key), false);
     assert.equal(native.presets['omo-coworkers'].agents.oracle.model, 'magpie/agy-cli/model/with/slashes');
     assert.equal(native.unmanaged.secret, 'preserve');
     assert.equal(native.presets['team.v1'].oracle.model, 'user/model');

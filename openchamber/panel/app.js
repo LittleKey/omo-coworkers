@@ -61,6 +61,10 @@ const warningLabels = {
   MANUAL_RELOAD_REQUIRED: '写入后需手动重载',
   GUARD_ENABLE: '将启用 Claude 外部代理护栏',
   GUARD_DISABLE: '将关闭 Claude 外部代理护栏',
+  VIBEGUARD_ENABLE: '将启用 Vibeguard',
+  VIBEGUARD_DISABLE: '将关闭 Vibeguard',
+  STALE_REASONING_ENABLE: '将启用 Stale Reasoning',
+  STALE_REASONING_DISABLE: '将关闭 Stale Reasoning',
 }
 const messages = {
   UNSUPPORTED_PRESET_IMPORT: '当前预设含 marketplace 激活，暂不能转换为平铺草稿；现有草稿未更改。',
@@ -808,6 +812,8 @@ function renderTargetAndSwitches() {
   $('settings-target-path').textContent = target?.path ?? '目标不可用或不安全，不能发布。'
   $('toggle-allow-writes').setAttribute('aria-checked', String(Boolean(settings.allowGlobalWrites)))
   $('toggle-claude-guard').setAttribute('aria-checked', String(Boolean(settings.claudeGuardEnabled)))
+  $('settings-vibeguard-toggle').setAttribute('aria-checked', String(Boolean(settings.vibeguardEnabled)))
+  $('settings-stale-reasoning-toggle').setAttribute('aria-checked', String(Boolean(settings.staleReasoningEnabled)))
 }
 function renderSettings() {
   if (!queue) return
@@ -1222,6 +1228,9 @@ function bind() {
   $('global-toast-close').addEventListener('click', () => { $('global-toast').hidden = true })
   $('toggle-allow-writes').addEventListener('click', () => { queue.editSetting('allowGlobalWrites', !memory().settings.allowGlobalWrites); renderSettings(); renderStatus() })
   $('toggle-claude-guard').addEventListener('click', () => { queue.editSetting('claudeGuardEnabled', !memory().settings.claudeGuardEnabled); renderSettings(); renderStatus() })
+  for (const [id, key] of [['settings-vibeguard-toggle', 'vibeguardEnabled'], ['settings-stale-reasoning-toggle', 'staleReasoningEnabled']]) {
+    $(id).addEventListener('click', () => { queue.editSetting(key, !memory().settings[key]); renderSettings(); renderStatus() })
+  }
   $('preview-generate-btn').addEventListener('click', openPreview)
   $('view-pinned-btn').addEventListener('click', () => showData('本次固定草稿原文 · 发布时编译为受管 preset', previewText))
   $('publish-exec-btn').addEventListener('click', publish)

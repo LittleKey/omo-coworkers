@@ -35,7 +35,7 @@ const refused = (wb, request, code) => assert.throws(() => wb.operation(request)
 test('preview reports the checks the service executed and reminders it cannot verify; it issues no attestation list', () => {
   const { wb, file } = fixture(); save(wb);
   const { p } = preview(wb), stored = wb.read('preview.json');
-  assert.equal(stored.format, 7);
+  assert.equal(stored.format, 8);
   assert.deepEqual(Object.keys(stored).sort(), ['format', 'previewId', 'revision', 'text', 'sourceHash', 'candidateHash', 'diffDigest',
     'assets', 'settings', 'requiredConfirmations', 'checks', 'warnings', 'target', 'beforeHash', 'behaviorRevision', 'expiresAt'].sort());
   assert.deepEqual(p.requiredConfirmations, []);
@@ -44,7 +44,7 @@ test('preview reports the checks the service executed and reminders it cannot ve
   assert.deepEqual(p.warnings.map(item => item.code), ['RUNTIME_BINDING_UNVERIFIED', 'WORK_PAUSED_UNVERIFIED', 'MANUAL_RELOAD_REQUIRED']);
   assert.ok(p.warnings.every(item => typeof item.message === 'string' && item.message.length > 0));
   // The digest formula is unchanged: checks and reminders do not alter what was reviewed.
-  assert.equal(p.diffDigest, hash(JSON.stringify({ changes: p.changes, assets: p.assets, candidateHash: p.candidateHash, settings })));
+  assert.equal(p.diffDigest, hash(JSON.stringify({ changes: p.changes, assets: p.assets, candidateHash: p.candidateHash, settings: wb.snapshot().settings })));
   for (const key of ATTESTATIONS) assert.equal(JSON.stringify(p).includes(key), false);
   assert.equal(fs.readFileSync(file, 'utf8'), '{}');
 });
@@ -125,6 +125,6 @@ test('echoing any attestation is refused before the WAL; only the empty list pub
   assert.equal(wb.operation(request).operation.state, 'applied');
   assert.equal(hash(fs.readFileSync(file, 'utf8')), p.candidateHash);
   // The journaled operation keeps its own format, so older records stay queryable.
-  assert.equal(wb.read(`operation-${request.operationId}.json`).format, 5);
+  assert.equal(wb.read(`operation-${request.operationId}.json`).format, 6);
   assert.equal(wb.status(request.operationId).operation.state, 'applied');
 });

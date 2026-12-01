@@ -1,4 +1,4 @@
-export const VERSION = "9.2.1"
+export const VERSION = "9.3.0"
 const routes=new Set(["GET /workbench","GET /models","POST /workbench/context","PATCH /workbench/draft","POST /workbench/import-native","POST /workbench/reset-defaults","POST /workbench/preview","POST /workbench/operations"])
 function catalogRoute(method,path){
   if(method!=="GET"||!path.startsWith("/models?")||path.includes("#"))return false
@@ -92,14 +92,14 @@ export function createDraftQueue(snapshot,send,onChange=()=>{},schedule=setTimeo
     inflight=Promise.resolve().then(()=>work.sendReplace(work.body)).then(async result=>{
       if(result.replayed){const latest=await work.readLatest();if(latest.revision!==result.revision)throw Object.assign(new Error("草稿已更新"),{code:"STALE_REVISION"});result=latest}
       if(state.memory.text===work.before.text)state.memory.text=result.draft.text
-      for(const key of ["allowGlobalWrites","claudeGuardEnabled"])if(state.memory.settings[key]===work.before.settings[key])state.memory.settings[key]=result.settings[key]
+      for(const key of ["allowGlobalWrites","claudeGuardEnabled","vibeguardEnabled","staleReasoningEnabled"])if(state.memory.settings[key]===work.before.settings[key])state.memory.settings[key]=result.settings[key]
       receipt(result);external=null;state.phase="saved"
     }).catch(failure).finally(()=>{inflight=null;onChange();if(state.phase==="saved")changed()})
     onChange();return inflight
   }
   validate()
   return {state,dirty,changed,flush,replace,
-    editText(text){state.memory.text=text;changed()},editSetting(key,value){if(!["allowGlobalWrites","claudeGuardEnabled"].includes(key))throw new Error("INVALID_SETTING");state.memory.settings[key]=value;changed()},
+    editText(text){state.memory.text=text;changed()},editSetting(key,value){if(!["allowGlobalWrites","claudeGuardEnabled","vibeguardEnabled","staleReasoningEnabled"].includes(key))throw new Error("INVALID_SETTING");state.memory.settings[key]=value;changed()},
     retry(){if(state.phase!=="failed")return Promise.resolve();if(external)return runReplace();state.phase="waiting";return flush()},
     acceptLatest(next){if(inflight)throw new Error("正在保存");cancel(timer);retry=null;external=null;state.memory=fromSnapshot(next);state.saved=fromSnapshot(next);state.revision=next.revision;state.hash=next.draft.hash;state.phase="saved";changed()}}
 }

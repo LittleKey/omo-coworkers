@@ -12,12 +12,17 @@ const id = value => typeof value === 'string' && /^[A-Za-z0-9_-]{8,128}$/.test(v
 const digest = value => hash(JSON.stringify(value) ?? 'undefined');
 const exact = (value, keys) => value && typeof value === 'object' && !Array.isArray(value) &&
   Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
-const settingsValid = value => exact(value, ['allowGlobalWrites', 'claudeGuardEnabled']) &&
+const BEHAVIOR_KEYS = ['claudeGuardEnabled', 'vibeguardEnabled', 'staleReasoningEnabled'];
+const settingsValid = value => (exact(value, ['allowGlobalWrites', 'claudeGuardEnabled']) || exact(value, ['allowGlobalWrites', ...BEHAVIOR_KEYS])) &&
   Object.values(value).every(item => typeof item === 'boolean');
+const projectSettings = value => ({ allowGlobalWrites: value.allowGlobalWrites, claudeGuardEnabled: value.claudeGuardEnabled,
+  vibeguardEnabled: value.vibeguardEnabled ?? false, staleReasoningEnabled: value.staleReasoningEnabled ?? false });
+const effects = settings => Object.fromEntries(BEHAVIOR_KEYS.map(key => [key, settings[key]]));
+const effectsValid = value => exact(value, BEHAVIOR_KEYS) && Object.values(value).every(item => typeof item === 'boolean');
 // Publication is gated by machine checks the service runs itself. The client
 // shows their results read-only and never echoes an attestation back, so a
 // preview record from another authorization format is refused before the WAL.
-const PREVIEW_FORMAT = 7;
+const PREVIEW_FORMAT = 8;
 const CHECKS = ['sourceValidated', 'candidateCompiled', 'targetBound', 'promptAssetsChecked', 'behaviorReadable', 'recoveryClear', 'writeSwitch'];
 const CHECK_BLOCKER = { recoveryClear: 'RECOVERY_REQUIRED', writeSwitch: 'READ_ONLY' };
 const OPERATION_FILE = /^operation-[A-Za-z0-9_-]+\.json$/;
@@ -33,9 +38,12 @@ const warnings = (settings, behavior) => [
   { code: 'MANUAL_RELOAD_REQUIRED', message: '写入不会热生效：手动重载后运行态才使用新配置。' },
   ...(settings.claudeGuardEnabled === behavior.claudeGuardEnabled ? [] : [{ code: settings.claudeGuardEnabled ? 'GUARD_ENABLE' : 'GUARD_DISABLE',
     message: settings.claudeGuardEnabled ? '本次发布会启用 Claude 外部代理护栏（独立的本地行为设置，不改原生配置）。' : '本次发布会关闭 Claude 外部代理护栏（独立的本地行为设置，不改原生配置）。' }]),
+  ...['vibeguardEnabled', 'staleReasoningEnabled'].filter(key => settings[key] !== behavior[key]).map(key => ({
+    code: `${key === 'vibeguardEnabled' ? 'VIBEGUARD' : 'STALE_REASONING'}_${settings[key] ? 'ENABLE' : 'DISABLE'}`,
+    message: `本次发布会${settings[key] ? '启用' : '关闭'} ${key === 'vibeguardEnabled' ? 'Vibeguard' : 'Stale Reasoning'}；发布后需重新加载，运行态未确认。` })),
 ];
-const guardChanges = (settings, behavior) => settings.claudeGuardEnabled === behavior.claudeGuardEnabled ? [] :
-  [{ keys: ['@metadata', 'claudeGuardEnabled'], kind: 'changed', before: behavior.claudeGuardEnabled, after: settings.claudeGuardEnabled }];
+const guardChanges = (settings, behavior) => BEHAVIOR_KEYS.filter(key => settings[key] !== behavior[key]).map(key =>
+  ({ keys: ['@metadata', key], kind: 'changed', before: behavior[key], after: settings[key] }));
 const clone = value => structuredClone(value);
 const privateText = text => {
   if (typeof text !== 'string') fail('INVALID_REQUEST');
@@ -111,7 +119,7 @@ export class NativeWorkbench {
       if (!this.disk.safe('metadata.json')) {
         if (this.disk.safe('native-draft.json')) fail('RECOVERY_REQUIRED');
         this.commit(this.defaultText, { format: 1, revision: 0, hash: hash(this.defaultText),
-          settings: { allowGlobalWrites: false, claudeGuardEnabled: false }, mutations: [], published: null }, null);
+          settings: projectSettings({ allowGlobalWrites: false, claudeGuardEnabled: false }), mutations: [], published: null }, null);
       }
       this.readState();
     }, true);
@@ -205,7 +213,7 @@ export class NativeWorkbench {
       const { meta, text } = this.readState();
       let target = null, blockers = [];
       try { const t = this.target(); target = { path: t.path, targetId: t.targetId }; } catch { blockers = ['UNSAFE_OR_UNAVAILABLE_TARGET']; }
-      return { ok: true, apiVersion: 5, revision: meta.revision, draft: { text, hash: meta.hash }, settings: clone(meta.settings),
+      return { ok: true, apiVersion: 5, revision: meta.revision, draft: { text, hash: meta.hash }, settings: projectSettings(meta.settings),
         defaults: { text: this.defaultText, hash: hash(this.defaultText) }, legacyAvailable: this.legacyAvailable,
         published: clone(meta.published), writeTarget: target, blockers,
         capabilities: { publish: Boolean(target), hotApply: false, nativeImport: true, restore: false } };
@@ -220,7 +228,7 @@ export class NativeWorkbench {
     if (prior) { if (prior.hash !== requestHash) fail('MUTATION_MISMATCH'); return { ok: true, revision: prior.revision, replayed: true }; }
     if (body.expectedRevision !== meta.revision) fail('STALE_REVISION');
     if (meta.mutations.length >= 4096) fail('CAPACITY');
-    const next = { ...meta, revision: meta.revision + 1, hash: hash(body.text), settings: clone(body.settings),
+    const next = { ...meta, revision: meta.revision + 1, hash: hash(body.text), settings: projectSettings({ ...meta.settings, ...body.settings }),
       mutations: [...meta.mutations, { id: body.mutationId, hash: requestHash, revision: meta.revision + 1 }] };
     this.commit(body.text, next, meta.hash);
     return { ok: true, revision: next.revision, draft: { text: body.text, hash: next.hash }, settings: clone(next.settings) };
@@ -246,6 +254,8 @@ export class NativeWorkbench {
     if (!exact(body, ['revision', 'mode']) || body.mode !== 'publish') fail('INVALID_REQUEST');
     return this.disk.withLock(() => {
       const { meta, text } = this.readState(); if (meta.revision !== body.revision) fail('STALE_REVISION');
+      // Project legacy private settings without rewriting their stored metadata.
+      meta.settings = projectSettings(meta.settings);
       const target = this.target(), behavior = readBehaviorSettings({ root: this.root });
       if (behavior.source === 'blocked') fail('UNSAFE_PATH');
       const candidate = compilePreset(text, target.text);
@@ -275,7 +285,7 @@ export class NativeWorkbench {
       const p = this.read('preview.json');
       if (!exact(p, ['format', 'previewId', 'revision', 'text', 'sourceHash', 'candidateHash', 'diffDigest', 'assets', 'settings',
         'requiredConfirmations', 'checks', 'warnings', 'target', 'beforeHash', 'behaviorRevision', 'expiresAt']) ||
-        !settingsValid(p.settings) || !Number.isSafeInteger(p.revision) || p.revision < 0 || p.revision > meta.revision ||
+        !settingsValid(p.settings) || !effectsValid(effects(p.settings)) || !Number.isSafeInteger(p.revision) || p.revision < 0 || p.revision > meta.revision ||
         !Number.isSafeInteger(p.expiresAt) || typeof p.text !== 'string' ||
         !exact(p.target, ['path', 'relative', 'targetId', 'rootId', 'snapshot']) ||
         !Array.isArray(p.requiredConfirmations) || p.requiredConfirmations.length !== 0 ||
@@ -303,10 +313,10 @@ export class NativeWorkbench {
         if (hash(candidate.text) !== p.candidateHash || digest(assets) !== digest(p.assets) ||
           digest({ changes, assets, candidateHash: hash(candidate.text), settings: p.settings }) !== p.diffDigest ||
           digest(results) !== digest(p.checks) || digest(warnings(p.settings, behavior)) !== digest(p.warnings)) fail('STALE_PREVIEW');
-        const op = { format: 5, operationId: body.operationId, requestHash, revision: p.revision,
+        const op = { format: 6, operationId: body.operationId, requestHash, revision: p.revision,
           state: 'pending', code: null, nativeHash: p.candidateHash, beforeHash: p.beforeHash,
           path: target.path, relative: target.relative, targetId: target.targetId, rootId: target.rootId, assets,
-          guard: p.settings.claudeGuardEnabled };
+          guard: p.settings.claudeGuardEnabled, effects: effects(p.settings) };
         this.put(`operation-${op.operationId}.json`, op);
         try {
           for (const asset of assets) if (asset.beforeHash === null) {
@@ -317,8 +327,8 @@ export class NativeWorkbench {
           this.native.atomic(target.relative, candidate.text, target.snapshot?.mode ?? 0o600, target.snapshot);
           // The draft switch is the explicit setting and the preview listed the
           // change; publishing it is the deliberate intent the behavior API needs.
-          if (behavior.claudeGuardEnabled !== op.guard) updateBehaviorSettings({ root: this.root,
-            revision: behavior.revision, claudeGuardEnabled: op.guard, confirmEnable: op.guard });
+          if (BEHAVIOR_KEYS.some(key => behavior[key] !== op.effects[key])) updateBehaviorSettings({ root: this.root,
+            revision: behavior.revision, ...op.effects, confirmEnable: op.guard });
           return this.statusLocked(op.operationId);
         } catch { op.state = 'unknown'; op.code = 'RECOVERY_REQUIRED'; this.put(`operation-${op.operationId}.json`, op); return this.publicOperation(op); }
       }, true);
@@ -328,8 +338,10 @@ export class NativeWorkbench {
     state: op.state, runtime: 'pending', code: op.code } }; }
   statusLocked(operationId) {
     const op = this.read(`operation-${operationId}.json`); if (!op) fail('NOT_FOUND');
+    const legacy = op.format === 5;
     if (!exact(op, ['format', 'operationId', 'requestHash', 'revision', 'state', 'code', 'nativeHash', 'beforeHash',
-      'path', 'relative', 'targetId', 'rootId', 'assets', 'guard']) || op.format !== 5 || op.operationId !== operationId ||
+      'path', 'relative', 'targetId', 'rootId', 'assets', 'guard', ...(legacy ? [] : ['effects'])]) || ![5, 6].includes(op.format) || op.operationId !== operationId ||
+      (!legacy && (!effectsValid(op.effects) || op.guard !== op.effects.claudeGuardEnabled)) ||
       !id(operationId) || !Number.isSafeInteger(op.revision) || op.revision < 0 ||
       !['pending', 'unknown', 'applied', 'conflict'].includes(op.state) ||
       ![null, 'CONFLICT', 'RECOVERY_REQUIRED'].includes(op.code) || typeof op.guard !== 'boolean' ||
@@ -345,7 +357,9 @@ export class NativeWorkbench {
       if (target.path !== op.path || target.rootId !== op.rootId || ![op.beforeHash, op.nativeHash].includes(actual)) { op.state = 'conflict'; op.code = 'CONFLICT'; }
       else if (target.snapshot && target.snapshot.hash === op.nativeHash && actual === op.nativeHash &&
         op.assets.every(asset => this.native.snapshot(asset.path)?.hash === asset.hash) &&
-        behavior.source !== 'blocked' && behavior.claudeGuardEnabled === op.guard) {
+        // Legacy journals promise only native/assets/Claude. Observing those original effects
+        // does not attest to, or replay writes for, the newer independent flags.
+        behavior.source !== 'blocked' && (legacy ? behavior.claudeGuardEnabled === op.guard : BEHAVIOR_KEYS.every(key => behavior[key] === op.effects[key]))) {
         op.state = 'applied'; op.code = null;
       } else { op.state = 'unknown'; op.code = 'RECOVERY_REQUIRED'; }
       this.put(`operation-${operationId}.json`, op);

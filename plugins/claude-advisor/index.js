@@ -19,10 +19,17 @@ import { assertClaudeDispatchAllowed } from "./guard.mjs"
 const claudeAdvisor = {
   id: "claude-advisor",
   async setup(ctx) {
-    await ctx.tool.hook("execute.before", async (event) => {
+    let active = true
+    const registration = await ctx.tool.hook("execute.before", async (event) => {
+      if (!active) return
       assertClaudeDispatchAllowed(event?.tool, event?.input)
     })
-    // No cleanup needed: the guard is stateless.
+    return async () => {
+      if (!active) return
+      active = false
+      if (typeof registration === "function") await registration()
+      else await registration?.dispose?.()
+    }
   },
 }
 

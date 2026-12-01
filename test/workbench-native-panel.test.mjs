@@ -152,7 +152,7 @@ test('actual raw editor autosaves text only and import rejects old facade; reset
   await a.save()
   assert.equal(a.patchBodies().length, 1)
   assert.equal(a.patchBodies()[0].text, '{"new":1}')
-  assert.deepEqual(a.patchBodies()[0].settings, { allowGlobalWrites: true, claudeGuardEnabled: false })
+  assert.deepEqual(a.patchBodies()[0].settings, { allowGlobalWrites: true, claudeGuardEnabled: false, vibeguardEnabled: false, staleReasoningEnabled: false })
   assert.equal(a.$('raw-modal').open, false)
   assert.match(content(a.$('editor-pane')), /未找到编辑对象/)
   a.$('import-native-btn').click()
@@ -444,7 +444,7 @@ test('context bar, switches and diagnostics use only real routes', async () => {
   a.$('toggle-claude-guard').click()
   await a.save()
   assert.equal(a.$('toggle-claude-guard').attributes['aria-checked'], 'true')
-  assert.deepEqual(a.patchBodies().at(-1).settings, { allowGlobalWrites: true, claudeGuardEnabled: true })
+  assert.deepEqual(a.patchBodies().at(-1).settings, { allowGlobalWrites: true, claudeGuardEnabled: true, vibeguardEnabled: false, staleReasoningEnabled: false })
   assert.equal(a.patchBodies().at(-1).text, draftText, 'settings save keeps the raw text')
 })
 

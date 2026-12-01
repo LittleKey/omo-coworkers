@@ -242,7 +242,7 @@ test('preview/private WAL never persist global credentials or candidate/diff; op
   const { wb, file, directory, preview } = fixture(target, defaults);
   const { p, request } = preview();
   const stored = wb.read('preview.json');
-  assert.equal(stored.format, 7); assert.equal(stored.text, defaults); assert.equal(stored.sourceHash, hash(defaults));
+  assert.equal(stored.format, 8); assert.equal(stored.text, defaults); assert.equal(stored.sourceHash, hash(defaults));
   assert.notEqual(stored.sourceHash, stored.candidateHash);
   assert.equal(JSON.stringify(p).includes(secret), false);
   assert.deepEqual(p.requiredConfirmations, []);
@@ -257,7 +257,7 @@ test('preview/private WAL never persist global credentials or candidate/diff; op
   assert.equal(hash(fs.readFileSync(file, 'utf8')), p.candidateHash);
   assert.equal(parse(fs.readFileSync(file, 'utf8')).acpAgents.claude.env.TOKEN, secret);
   inspect(directory);
-  assert.equal(wb.read(`operation-${request.operationId}.json`).format, 5);
+  assert.equal(wb.read(`operation-${request.operationId}.json`).format, 6);
 });
 
 test('old whole-file preview and candidate-hash tampering reject before WAL; format5 operations stay queryable', () => {
@@ -279,6 +279,7 @@ test('old whole-file preview and candidate-hash tampering reject before WAL; for
       state: 'pending', code: null, nativeHash: hash('{}'), beforeHash: hash('{}'), path: target.path,
       relative: target.relative, targetId: target.targetId, rootId: target.rootId, assets, guard: false });
     const restarted = new NativeWorkbench({ root, directory });
+    // Legacy journals recover their original native/assets/Claude scope only.
     assert.equal(restarted.status('historical_op').operation.state, present ? 'applied' : 'unknown');
     assert.equal(fs.existsSync(target.path), present);
     if (present) assert.equal(fs.readFileSync(target.path, 'utf8'), '{}');

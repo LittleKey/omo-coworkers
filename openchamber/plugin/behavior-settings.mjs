@@ -29,7 +29,7 @@ export function assertBehaviorPath(target) {
 }
 
 export function readBehaviorSettings(options = {}) {
-  const result = { claudeGuardEnabled: false, writerTransformEnabled: false, revision: "missing", source: "default", diagnostics: [], runtimeConfirmed: false, reloadRequired: true }
+  const result = { claudeGuardEnabled: false, vibeguardEnabled: false, staleReasoningEnabled: false, writerTransformEnabled: false, revision: "missing", source: "default", diagnostics: [], runtimeConfirmed: false, reloadRequired: true }
   try {
     const target = behaviorPath(options)
     assertBehaviorPath(target)
@@ -48,8 +48,13 @@ export function readBehaviorSettings(options = {}) {
       result.revision = createHash("sha256").update(bytes).digest("hex")
       result.source = "settings"
       const data = JSON.parse(bytes.toString("utf8"))
-      if (!data || Array.isArray(data) || typeof data !== "object" || Object.keys(data).some(key => !["version", "claudeGuardEnabled", "writerTransformEnabled"].includes(key)) || data.version !== 1 || typeof data.claudeGuardEnabled !== "boolean" || (data.writerTransformEnabled !== undefined && data.writerTransformEnabled !== false)) throw new Error("INVALID_SETTINGS")
+      const keys = data?.version === 1 ? ["version", "claudeGuardEnabled", "writerTransformEnabled"] : ["version", "claudeGuardEnabled", "vibeguardEnabled", "staleReasoningEnabled", "writerTransformEnabled"]
+      if (!data || Array.isArray(data) || typeof data !== "object" || Object.keys(data).some(key => !keys.includes(key)) || ![1, 2].includes(data.version) || typeof data.claudeGuardEnabled !== "boolean" || (data.writerTransformEnabled !== undefined && data.writerTransformEnabled !== false) || (data.version === 2 && ["vibeguardEnabled", "staleReasoningEnabled"].some(key => typeof data[key] !== "boolean"))) throw new Error("INVALID_SETTINGS")
       result.claudeGuardEnabled = data.claudeGuardEnabled
+      if (data.version === 2) {
+        result.vibeguardEnabled = data.vibeguardEnabled
+        result.staleReasoningEnabled = data.staleReasoningEnabled
+      }
     } else {
       const env = options.env || process.env
       result.claudeGuardEnabled = env.OMO_COWORKERS_ENABLE_CLAUDE_GUARD === "1"
@@ -60,6 +65,8 @@ export function readBehaviorSettings(options = {}) {
     }
   } catch {
     result.claudeGuardEnabled = false
+    result.vibeguardEnabled = false
+    result.staleReasoningEnabled = false
     result.writerTransformEnabled = false
     result.source = "blocked"
     result.diagnostics.push("INVALID_OR_UNSAFE_BEHAVIOR_SETTINGS")

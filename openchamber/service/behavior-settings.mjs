@@ -14,6 +14,7 @@ export function behaviorContributions(options = {}) {
 // Dedicated single-file transaction, intentionally separate from native config WAL.
 export function updateBehaviorSettings(options = {}) {
   if (typeof options.claudeGuardEnabled !== "boolean" || typeof options.revision !== "string") fail("INVALID_REQUEST")
+  for (const key of ["vibeguardEnabled", "staleReasoningEnabled"]) if (Object.hasOwn(options, key) && typeof options[key] !== "boolean") fail("INVALID_REQUEST")
   if (options.claudeGuardEnabled && options.confirmEnable !== true) fail("CONFIRMATION_REQUIRED")
   const target = behaviorPath(options)
   const directory = path.dirname(target)
@@ -44,7 +45,12 @@ export function updateBehaviorSettings(options = {}) {
     const token = randomUUID()
     temporary = path.join(directory, `.behavior-${token}.tmp`)
     const fd = fs.openSync(temporary, fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_WRONLY | fs.constants.O_NOFOLLOW, 0o600)
-    try { fs.writeFileSync(fd, JSON.stringify({ version: 1, claudeGuardEnabled: options.claudeGuardEnabled, writerTransformEnabled: false }) + "\n"); fs.fsyncSync(fd) }
+    // Missing optional flags mean preserve the latest value under this revision/lock, never reset
+    // a feature that an older Claude-only caller does not know about.
+    try { fs.writeFileSync(fd, JSON.stringify({ version: 2, claudeGuardEnabled: options.claudeGuardEnabled,
+      vibeguardEnabled: options.vibeguardEnabled ?? before.vibeguardEnabled,
+      staleReasoningEnabled: options.staleReasoningEnabled ?? before.staleReasoningEnabled,
+      writerTransformEnabled: false }) + "\n"); fs.fsyncSync(fd) }
     finally { fs.closeSync(fd) }
     assertBehaviorPath(target)
     if (readBehaviorSettings(options).revision !== before.revision) fail("CONFLICT")

@@ -122,7 +122,9 @@ test("relocated complete native plugin loads default-off without registering tra
   fs.mkdirSync(path.join(relocated, "openchamber"), { recursive: true })
   fs.mkdirSync(path.join(relocated, "plugins"), { recursive: true })
   fs.cpSync(new URL("../openchamber/plugin/", import.meta.url), path.join(relocated, "openchamber/plugin"), { recursive: true })
-  fs.cpSync(new URL("../plugins/claude-advisor/", import.meta.url), path.join(relocated, "plugins/claude-advisor"), { recursive: true })
+  for (const name of ["claude-advisor", "stale-reasoning", "vibeguard"]) {
+    fs.cpSync(new URL(`../plugins/${name}/`, import.meta.url), path.join(relocated, "plugins", name), { recursive: true })
+  }
   fs.writeFileSync(path.join(relocated, "package.json"), '{"type":"module"}')
   const entry = new URL("file://" + path.join(relocated, "openchamber/plugin/index.mjs")).href
   const child = spawnSync(process.execPath, ["--input-type=module", "-e", `const {default:p}=await import(${JSON.stringify(entry)}); await p.setup(new Proxy({}, {get(_target,key){if(key==="rpc"||key==="model")return undefined;throw Error("unexpected registration")}}));`], { env: { HOME: home }, encoding: "utf8" })

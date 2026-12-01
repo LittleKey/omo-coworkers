@@ -222,7 +222,7 @@ export async function harness(options = {}) {
   const hostStorage = options.hostStorage === 'missing' ? undefined
     : options.hostStorage === 'fail' ? Object.fromEntries(['get', 'set', 'delete', 'keys'].map(name => [name, async () => { throw new Error('STORAGE_UNAVAILABLE') }]))
       : options.hostStorage && typeof options.hostStorage === 'object' ? { ...bridge, ...options.hostStorage } : bridge
-  const snapshot = options.snapshot || (() => ({ apiVersion: 5, revision: 1, draft: { text: options.text ?? '{}', hash: 'draft' }, settings: { allowGlobalWrites: true, claudeGuardEnabled: false }, defaults: { text: '{}', hash: 'default' }, writeTarget: { path: '/fixture/omo.json', targetId: 'target' }, blockers: [], capabilities: { publish: true } }))
+  const snapshot = options.snapshot || (() => ({ apiVersion: 5, revision: 1, draft: { text: options.text ?? '{}', hash: 'draft' }, settings: { allowGlobalWrites: true, claudeGuardEnabled: false, vibeguardEnabled: false, staleReasoningEnabled: false }, defaults: { text: '{}', hash: 'default' }, writeTarget: { path: '/fixture/omo.json', targetId: 'target' }, blockers: [], capabilities: { publish: true } }))
   const receipt = options.receipt || ((body, revision = 2) => ({ ok: true, revision, draft: { text: body.text, hash: 'saved' }, settings: body.settings }))
   const now = options.now || (() => Date.now())
   const host = {

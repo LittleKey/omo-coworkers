@@ -1,13 +1,17 @@
-# Claude advisor: current-project evidence
+# Claude advisor: ownership and current-project guard
 
-The source configuration in
-[`dotfiles/opencode`](../../../dotfiles/opencode/claude-advisor.md)
-uses `acpAgents.claude.permissionMode: "reject"` and deliberately has no fixed
-`cwd`. OMO resolves the working directory as
-`args.cwd ?? config.cwd ?? ctx.directory`. This guard accepts only `{agent, prompt}`
-for Claude `acp_run`, so callers cannot override the directory: each consultation
-inherits the current session's project, including when switching projects.
-The root OMO template need not acquire an `acpAgents` block.
+`claude-advisor` plugin ownership and Settings enablement (`claudeGuardEnabled` in
+`.omo-coworkers/behavior.json`, loaded by `openchamber/plugin/index.mjs`) live in
+`omo-coworkers`; OMO native configuration (`oh-my-opencode-slim.json(c)`) is also
+managed by `omo-coworkers` rather than `dotfiles/opencode/`. The companion
+[`dotfiles/opencode/claude-advisor.md`](../../../dotfiles/opencode/claude-advisor.md)
+documents the strict source convention of setting `acpAgents.claude.permissionMode: "reject"`
+with no fixed `cwd` (note that `omo-coworkers` built-in defaults ship with portable
+`permissionMode: "ask"` unless edited in the workbench). OMO resolves the working
+directory as `args.cwd ?? config.cwd ?? ctx.directory`. This guard accepts only
+`{agent, prompt}` for Claude `acp_run`, so callers cannot override the directory:
+each consultation inherits the current session's project, including when switching
+projects. The root OMO template need not acquire an `acpAgents` block.
 
 Claude can normally read files within that project, including hidden `.opencode`
 evidence such as `.opencode/bcp/exports/`. This relies on existing Claude access,
@@ -29,20 +33,18 @@ mechanism. Do not change actual Claude settings to make this source policy work.
 
 ## Focused source regression
 
-From the OMO repository root:
+All Node test execution on this host must use the existing bounded wrapper
+`.opencode/work/memory-incident/bounded-node.py` (384 MiB cgroup, 128 MiB Node heap,
+30 s limit, no swap), not unbounded `node` commands. From the `omo-coworkers`
+repository root:
 
 ```sh
-node --test plugins/claude-advisor/guard.test.mjs
+python3 .opencode/work/memory-incident/bounded-node.py --label claude-advisor-guard -- --test plugins/claude-advisor/guard.test.mjs
 ```
 
-The configuration check defaults to the sibling checkout
-`../dotfiles/opencode/oh-my-opencode-slim.json`. For another checkout layout:
-
-```sh
-CLAUDE_ADVISOR_CONFIG=/absolute/path/to/oh-my-opencode-slim.json \
-  node --test plugins/claude-advisor/guard.test.mjs
-```
-
-A missing configuration fails explicitly, rather than skipping. These tests
-check source configuration and the dispatch guard only; they neither launch
-Claude nor verify live Claude permissions.
+These tests check the v1/v2 dispatch guard entries and the shared `guard.mjs`
+predicate directly (with extension loader lifecycle and Settings wiring tested
+separately); they neither launch Claude nor verify live Claude permissions. Do
+not enable the extension guard alongside an older deployed standalone
+`claude-advisor` copy under `~/.config/opencode/` — remove legacy deployed
+discovery copies in a separate backed-up cutover first.
