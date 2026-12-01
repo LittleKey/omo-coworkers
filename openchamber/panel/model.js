@@ -1,4 +1,5 @@
-export const VERSION = "9.3.0"
+import { browserId } from './id.js'
+export const VERSION = "9.3.1"
 const routes=new Set(["GET /workbench","GET /models","POST /workbench/context","PATCH /workbench/draft","POST /workbench/import-native","POST /workbench/reset-defaults","POST /workbench/preview","POST /workbench/operations"])
 function catalogRoute(method,path){
   if(method!=="GET"||!path.startsWith("/models?")||path.includes("#"))return false
@@ -70,7 +71,7 @@ export function createDraftQueue(snapshot,send,onChange=()=>{},schedule=setTimeo
     if(inflight)return inflight
     if(external||(tooLarge()&&!retry)||["failed","conflict"].includes(state.phase)||(!retry&&!dirty()))return Promise.resolve()
     cancel(timer)
-    const body=retry??{expectedRevision:state.revision,mutationId:crypto.randomUUID(),...clone(state.memory)}
+    const body=retry??{expectedRevision:state.revision,mutationId:browserId(),...clone(state.memory)}
     state.phase="saving"
     inflight=Promise.resolve().then(()=>send(body)).then(result=>{receipt(result,{text:body.text,settings:body.settings});retry=null;state.phase="saved"},e=>{retry=body;failure(e)}).finally(()=>{inflight=null;onChange();if(state.phase==="saved")changed()})
     onChange();return inflight
@@ -84,7 +85,7 @@ export function createDraftQueue(snapshot,send,onChange=()=>{},schedule=setTimeo
     if(!tooLarge()&&dirty())await flush()
     if(["failed","conflict"].includes(state.phase))throw new Error("请先处理草稿保存状态")
     cancel(timer)
-    external={body:{expectedRevision:state.revision,mutationId:crypto.randomUUID(),confirm:true},before,sendReplace,readLatest}
+    external={body:{expectedRevision:state.revision,mutationId:browserId(),confirm:true},before,sendReplace,readLatest}
     return runReplace()
   }
   function runReplace(){

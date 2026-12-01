@@ -13,6 +13,7 @@ import { mountOrderedList, focusAddInput } from './lists.js'
 import { renderChangeReview } from './diff.js'
 import { createEditor } from './editor.js'
 import { createRecovery, createLegacy, parseLegacyOperation } from './recovery.js'
+import { browserId } from './id.js'
 
 const trace = createDiagnostics()
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
@@ -1095,7 +1096,7 @@ async function publish() {
   renderStatus()
   renderPreviewState()
   // No attestations are sent: the service gates the write with its own machine checks.
-  const body = { operationId: crypto.randomUUID(), previewId: preview.previewId, revision: preview.revision, diffDigest: preview.diffDigest, targetId: target.targetId, confirmations: [] }
+  const body = { operationId: browserId(), previewId: preview.previewId, revision: preview.revision, diffDigest: preview.diffDigest, targetId: target.targetId, confirmations: [] }
   const handle = { operationId: body.operationId, revision: body.revision, state: 'pending', runtime: 'pending', code: null }
   try {
     // Durable handle first: a write that could not be traced afterwards is never started.

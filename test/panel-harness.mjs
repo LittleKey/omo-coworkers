@@ -242,7 +242,6 @@ export async function harness(options = {}) {
       return { status: data.ok === false ? 409 : 200, body: JSON.stringify(data) }
     },
   }
-  const model = await import(pathToFileURL(path.join(panelDir, 'model.js')).href)
   const globals = {
     document,
     window: { addEventListener: (name, fn) => { (events[name] ??= []).push(fn) } },
@@ -251,17 +250,18 @@ export async function harness(options = {}) {
     setTimeout: (fn, ms) => { timers.push(fn); return timers.length },
     clearTimeout: () => {},
     clearInterval: () => {},
-    TextEncoder, structuredClone, crypto, console,
+    TextEncoder, structuredClone, crypto: Object.hasOwn(options, 'crypto') ? options.crypto : crypto, console,
   }
   const overrides = {
     [path.join(panelDir, 'vendor/host.js')]: { __stub: true, connectHost: () => host },
     [path.join(panelDir, 'vendor/theme.js')]: { __stub: true, applyHostReady: () => {} },
     ...(options.overrides || {}),
   }
+  const ctx = { globals, overrides }
+  const model = await loadModule(path.join(panelDir, 'model.js'), ctx)
   if (!overrides[path.join(panelDir, 'model.js')]) {
     overrides[path.join(panelDir, 'model.js')] = { createDraftQueue: (snap, send, onChange) => model.createDraftQueue(snap, send, onChange, fn => timers.push(fn), () => {}) }
   }
-  const ctx = { globals, overrides }
   const modules = {}
   for (const name of ['dom.js', 'diagnostics.js', 'combobox.js', 'lists.js', 'diff.js', 'editor.js', 'app.js']) modules[name] = await loadModule(path.join(panelDir, name), ctx)
   await new Promise(resolve => setImmediate(resolve))

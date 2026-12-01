@@ -7,6 +7,7 @@
 // A publish starts only after its handle is stored; a restored handle is queried by
 // its own id and is never re-sent.
 
+import { browserId } from './id.js'
 export const PREFIX = 'omo-workbench-pending-operation-v5:'
 export const LEGACY_KEY = 'omo-workbench-pending-operation-v5'
 // The service only knows these ids (native-workbench.mjs; GET route in service/main.mjs).
@@ -51,7 +52,7 @@ export function createRecovery({ storage, legacy } = {}) {
     // Same rule as the service: the id must be a real string, nothing is coerced.
     if (typeof operationId !== 'string' || !OPERATION_ID.test(operationId)) throw new Error('INVALID_OPERATION_ID')
     if (!available()) throw new Error('STORAGE_UNAVAILABLE')
-    const key = PREFIX + crypto.randomUUID()
+    const key = PREFIX + browserId()
     try { await storage.set(key, { format: FORMAT, operationId, revision }) } catch (error) {
       // The write may or may not have landed. Drop the key if it did, so no handle outlives a
       // request that was never sent; the caller still sees the failure and sends nothing.
