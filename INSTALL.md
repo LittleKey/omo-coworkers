@@ -1,12 +1,12 @@
-# 安装、私有草稿与受管 Preset 增量发布操作指南（`9.3.1`）
+# 安装、私有草稿与受管 Preset 增量发布操作指南（`9.4.0`）
 
-本文面向通过 OpenChamber 扩展配置与维护个人 `oh-my-opencode-slim` 原生配置的软件开发者，说明 **`9.3.1`**（包含可选插件迁移，工作台 API v5）的**受管 `preset` 增量发布、逐字段角色编辑与可选插件开关**边界及界面操作。既有的 `9.2.1` 发布恢复修复独立审查、隔离浏览器验证与离线全套及默认角色定向检查属于**历史基线记录**；`9.3.0` 包含可选插件迁移（收编 `vibeguard`、`stale-reasoning` 与 `claude-advisor` 及其三项 Settings 开关），已完成本轮独立 Oracle 三类 scoped 复审 `PASS`（初审 F1 SSE 溢出 `REJECT` 修复后关闭）、36 文件受限离线全套（308 项中 307 通过、0 失败、1 跳过可选 Playwright）与离线打包检查（dry-run），**未安装、未清理旧部署目录或验证运行态**，实际安装与真实宿主运行态核验仍待完成，不得视为已安装或已通过生产核验。**私有草稿自动保存、显式增量写盘、宿主手动重载与运行态核验互相独立**，写盘成功不证明运行中的 OpenCode 已加载新配置。
+本文面向通过 OpenChamber 扩展配置与维护个人 `oh-my-opencode-slim` 原生配置的软件开发者，说明 **`9.4.0`**（包含可选插件迁移，工作台 API v5）的**受管 `preset` 增量发布、逐字段角色编辑与可选插件开关**边界及界面操作。既有的 `9.2.1` 发布恢复修复独立审查、隔离浏览器验证与离线全套及默认角色定向检查属于**历史基线记录**；`9.3.0` 包含可选插件迁移（收编 `vibeguard`、`stale-reasoning` 与 `claude-advisor` 及其三项 Settings 开关），已完成本轮独立 Oracle 三类 scoped 复审 `PASS`（初审 F1 SSE 溢出 `REJECT` 修复后关闭）、36 文件受限离线全套（308 项中 307 通过、0 失败、1 跳过可选 Playwright）与离线打包检查（dry-run），**未安装、未清理旧部署目录或验证运行态**，实际安装与真实宿主运行态核验仍待完成，不得视为已安装或已通过生产核验。**私有草稿自动保存、显式增量写盘、宿主手动重载与运行态核验互相独立**，写盘成功不证明运行中的 OpenCode 已加载新配置。
 
 ---
 
 ## 1. 安装、授权与权限边界
 
-1. **版本声明与包构成**：仓库 `package.json` 声明 `version: "9.3.1"`、Node `>=20` 与 OpenChamber `>=2.8.0`；扩展贡献列表包含 `panel`、`service`（`runtime: "host"`）、`skills` 与 `opencodePlugin`。服务清单**不包含 `provides: ["opencode"]`**。
+1. **版本声明与包构成**：仓库 `package.json` 声明 `version: "9.4.0"`、Node `>=20` 与 OpenChamber `>=2.8.0`；扩展贡献列表包含 `panel`、`service`（`runtime: "host"`）、`skills` 与 `opencodePlugin`。服务清单**不包含 `provides: ["opencode"]`**。
 2. **宿主服务与非沙箱边界**：安装或更新后仅需批准常规扩展宿主服务权限。`runtime: "host"` 以当前用户完整 Node 权限运行，仅监听 `127.0.0.1` 并要求 Bearer 鉴权（**不是操作系统沙箱**）。模型目录通过宿主服务调用本地 `opencode` CLI（`shell: false`）；模型目录模块不自行读取凭据文件、不转储或记录环境变量或凭据，CLI 继承服务进程环境，官方解析器可能自动发现已有服务或启动本地 OpenCode 服务。面板不持有服务令牌。
 3. **OpenCode 单一可选插件加载器与旧版 `writer` 移除**：`openchamber/plugin/index.mjs`（`createOptionalPluginLoader`）读取 `.omo-coworkers/behavior.json`（兼容只读既有 `version: 1` 记录且不自动改写，新开关视为 `false`；新写入为 `version: 2`，必须显式包含 `claudeGuardEnabled`、`vibeguardEnabled`、`staleReasoningEnabled` 与可选 `writerTransformEnabled: false`），并在启动时按这三项独立布尔开关初始化对应插件：`claude-advisor`（保留 `guard.mjs` 断言与注册释放）、`vibeguard`（将随包迁移的 `plugins/vibeguard/rules.json` 与显式规范默认值 `prefix: "__VG_"`、`ttlMs: 3600000`、`maxMappings: 100000` 直接传入 `v2-plugin.mjs`；`rules.json` 中的 `enabled: true` **不是**启用依据，不查找全局、项目或环境变量配置，并保留已记录的 WS 与流式恢复边界）及 `stale-reasoning`（状态限定单次 `setup` 生命周期并在清理时清空，移除 `/tmp` 调试日志，仅在仍为 `globalThis.fetch` 当前拥有者时还原原始 `fetch`）。未启用的插件不注册任何钩子、不改写 `fetch`、不创建会话状态或调试文件；加载器统一持有逆序卸载清理与部分失败回滚。仅 `claudeGuardEnabled` 在缺失 `behavior.json` 时保留兼容环境变量 `OMO_COWORKERS_ENABLE_CLAUDE_GUARD=1`，`vibeguardEnabled` 与 `staleReasoningEnabled` **无**环境变量启用入口，也不会自动接管或启用本机既有的独立安装副本（若 `~/.config/opencode/` 下仍有旧独立插件或 `vibeguard.config.json`，须先经单独备份与清理/切换，切勿在未清理重复发现目录时盲目开启扩展开关）。所有开关均为启动配置（`runtimeConfirmed: false`、`reloadRequired: true`、`hotApply: false`），不支持热切换。**旧版 `writer-role` 运行时提示词改写与 `OMO_COWORKERS_ENABLE_WRITER_ROLE` 均已移除且不再执行**；`behavior.json` 中的 `writerTransformEnabled` 仅接受 `false`（任何非 `false` 值、不安全路径或损坏文件均按失败关闭为 `source: "blocked"` 且三项开关全为 `false`）。
 4. **目录上下文与固定写路径隔离**：

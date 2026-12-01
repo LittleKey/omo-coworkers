@@ -20,3 +20,15 @@ export function typedValue(raw,type){
   if(type==='number'){if(!/^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/.test(raw)||!Number.isFinite(Number(raw)))throw Error('请输入完整的有限数字');return Number(raw)}
   return raw
 }
+// Insert only the new member at an existing object's opening brace; keep all
+// pre-existing JSONC bytes (including comments and trailing commas) untouched.
+export function insertObjectField(text,path,key,value){
+  const doc=parseNative(text), parent=fieldValue(doc,path)
+  if(!parent||typeof parent!=='object'||Array.isArray(parent))throw Error('字段所在对象不是对象，原文已保留')
+  if(['__proto__','constructor','prototype'].includes(key)||path.some(k=>['__proto__','constructor','prototype'].includes(k)))throw Error('不支持此字段名')
+  if(Object.hasOwn(parent,key))throw Error('字段已存在')
+  const span=spans(text).get(JSON.stringify(path));if(!span)throw Error('字段所在对象已改变')
+  const at=span.start+1
+  const result=text.slice(0,at)+JSON.stringify(key)+': '+JSON.stringify(value)+(Object.keys(parent).length?',':'')+text.slice(at)
+  parseNative(result);return result
+}

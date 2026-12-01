@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import { NativeFilesystem } from './native-filesystem.mjs';
 import { NativeError, hash, parse } from './native-primitives.mjs';
 import { loadPromptResources } from './prompt-resources.mjs';
-import { compilePreset, importNativeSource, isNativeAgentMap, validateSourceText } from './native-preset.mjs';
+import { compilePreset, importNativeSource, isNativeAgentMap, nativeAgentNames, validateSourceText } from './native-preset.mjs';
 import { readBehaviorSettings, updateBehaviorSettings } from '../service/behavior-settings.mjs';
 
 const fail = code => { throw new NativeError(code); };
@@ -211,11 +211,14 @@ export class NativeWorkbench {
   snapshot() {
     return this.disk.withLock(() => {
       const { meta, text } = this.readState();
-      let target = null, blockers = [];
-      try { const t = this.target(); target = { path: t.path, targetId: t.targetId }; } catch { blockers = ['UNSAFE_OR_UNAVAILABLE_TARGET']; }
+      let target = null, blockers = [], targetAgentNames = null;
+      try {
+        const t = this.target(); target = { path: t.path, targetId: t.targetId };
+        try { targetAgentNames = nativeAgentNames(t.text); } catch { /* Metadata failure preserves target capabilities. */ }
+      } catch { blockers = ['UNSAFE_OR_UNAVAILABLE_TARGET']; }
       return { ok: true, apiVersion: 5, revision: meta.revision, draft: { text, hash: meta.hash }, settings: projectSettings(meta.settings),
         defaults: { text: this.defaultText, hash: hash(this.defaultText) }, legacyAvailable: this.legacyAvailable,
-        published: clone(meta.published), writeTarget: target, blockers,
+        published: clone(meta.published), writeTarget: target, blockers, targetAgentNames,
         capabilities: { publish: Boolean(target), hotApply: false, nativeImport: true, restore: false } };
     }, true);
   }

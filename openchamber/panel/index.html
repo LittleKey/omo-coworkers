@@ -62,6 +62,7 @@
   </div>
 
   <section id="view-roles" class="oc-workbench" role="tabpanel" aria-labelledby="tab-roles">
+    <div class="oc-agent-actions"><button id="add-agent-btn" type="button" class="oc-btn oc-btn-primary">＋ 新增普通 Agent</button><span class="oc-small oc-muted">添加到私有草稿，发布并重载后生效</span></div>
     <div class="oc-mobile-scope">
       <label class="oc-field-label" for="mobile-scope-select">当前编辑对象</label>
       <select id="mobile-scope-select" class="oc-input" aria-label="当前编辑对象"></select>
@@ -160,6 +161,14 @@
         </div>
         <div id="preview-blocker-actions" class="oc-banner-actions"></div>
       </div>
+      <div id="publish-receipt" class="oc-banner" data-tone="success" role="status" hidden>
+        <div class="oc-banner-main">
+          <div class="oc-banner-title">发布成功回执</div>
+          <div id="publish-receipt-text" class="oc-banner-body"></div>
+          <div id="publication-refresh-text" class="oc-field-hint"></div>
+        </div>
+        <div class="oc-banner-actions"><button id="publication-refresh-retry" type="button" class="oc-btn oc-btn-xs">重试刷新预览</button></div>
+      </div>
       <div id="preview-diff-container" class="oc-detail" style="gap:10px;"></div>
       <details class="oc-card oc-card-elevated" id="prompt-resources" style="padding:9px 12px;">
         <summary class="oc-summary">托管提示词资源检查 (Prompt Resources · 与配置 Diff 隔离)</summary>
@@ -196,6 +205,21 @@
     </div>
   </section>
 </main>
+
+<dialog id="add-agent-modal" class="oc-modal" aria-labelledby="add-agent-title">
+  <div class="oc-modal-head"><div><h2 id="add-agent-title" class="oc-card-title">新增普通 Agent</h2><p class="oc-card-desc">仅加入私有草稿，不会立即在 OpenCode 中生效。</p></div><button id="add-agent-close" type="button" class="oc-btn oc-btn-ghost">关闭</button></div>
+  <form id="add-agent-form" novalidate>
+    <div class="oc-modal-body oc-detail">
+      <div class="oc-field"><label for="add-agent-id" class="oc-field-label">角色 ID</label><input id="add-agent-id" class="oc-input mono" autocomplete="off" placeholder="例如 research-helper" aria-describedby="add-agent-id-error"><div id="add-agent-id-error" class="oc-add-error" role="alert" hidden></div></div>
+      <div class="oc-field"><label for="add-agent-mode" class="oc-field-label">模型来源</label><select id="add-agent-mode" class="oc-input"><option value="model">指定模型</option><option value="inherit">继承模型</option></select></div>
+      <div id="add-agent-model-wrap"><div id="add-agent-model-mount"></div><div id="add-agent-model-error" class="oc-add-error" role="alert" hidden></div></div>
+      <div id="add-agent-inherit-wrap" class="oc-field" hidden><label for="add-agent-inherit" class="oc-field-label">继承来源</label><select id="add-agent-inherit" class="oc-input" aria-describedby="add-agent-inherit-error"><option value="">请选择</option><option value="session">当前会话模型</option><option value="orchestrator">orchestrator 模型</option></select><div id="add-agent-inherit-error" class="oc-add-error" role="alert" hidden></div></div>
+      <div class="oc-field"><label for="add-agent-description" class="oc-field-label">说明（可选）</label><textarea id="add-agent-description" class="oc-input" rows="3" placeholder="这个角色负责什么"></textarea></div>
+      <div id="add-agent-form-error" class="oc-add-error" role="alert" hidden></div>
+    </div>
+    <div class="oc-modal-foot"><span class="oc-small oc-muted">保存后仍需发布并手动重载</span><div class="oc-row"><button id="add-agent-cancel" type="button" class="oc-btn">取消</button><button id="add-agent-submit" type="submit" class="oc-btn oc-btn-primary">加入草稿</button></div></div>
+  </form>
+</dialog>
 
 <dialog id="raw-modal" class="oc-modal" aria-labelledby="raw-modal-title">
   <div class="oc-modal-head">

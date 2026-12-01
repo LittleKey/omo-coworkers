@@ -1,5 +1,5 @@
 import { browserId } from './id.js'
-export const VERSION = "9.3.1"
+export const VERSION = "9.4.0"
 const routes=new Set(["GET /workbench","GET /models","POST /workbench/context","PATCH /workbench/draft","POST /workbench/import-native","POST /workbench/reset-defaults","POST /workbench/preview","POST /workbench/operations"])
 function catalogRoute(method,path){
   if(method!=="GET"||!path.startsWith("/models?")||path.includes("#"))return false

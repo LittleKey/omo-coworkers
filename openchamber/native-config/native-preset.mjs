@@ -109,6 +109,22 @@ export function validateSourceText(text) {
   return validateNativeText(text);
 }
 
+function presetEntries(preset) {
+  const nested = isNativeAgentMap(preset.agents);
+  const activation = object(preset.marketplace) && ['agents', 'agents_add', 'agents_remove'].some(key => Object.hasOwn(preset.marketplace, key));
+  const flat = Object.fromEntries(Object.entries(preset).filter(([key]) => !(nested && key === 'agents') &&
+    !(key === 'extends' && typeof preset.extends === 'string') && !(key === 'marketplace' && (nested || activation))));
+  return { nested, activation, entries: nested ? merge(flat, preset.agents) : flat };
+}
+
+// Target metadata only: validate the entire native document before exposing IDs.
+export function nativeAgentNames(text) {
+  const config = validateNativeText(text);
+  const names = [...Object.keys(config.agents ?? {}), ...Object.keys(config.acpAgents ?? {})];
+  for (const preset of Object.values(config.presets ?? {})) names.push(...Object.keys(presetEntries(preset).entries));
+  return unique(names.map(name => name.trim()).filter(Boolean));
+}
+
 export function compilePreset(sourceText, targetText) {
   const source = validateSourceText(sourceText), before = parse(targetText);
   // Native 3.0.8 uses an exclusive preset union. An empty agents wrapper also
@@ -154,11 +170,7 @@ export function importNativeSource(text) {
     if (typeof name !== 'string' || seen.has(name) || !Object.hasOwn(config.presets ?? {}, name)) fail('INVALID_NATIVE_TARGET');
     seen.add(name);
     const preset = config.presets[name];
-    const nested = isNativeAgentMap(preset.agents);
-    const activation = object(preset.marketplace) && ['agents', 'agents_add', 'agents_remove'].some(key => Object.hasOwn(preset.marketplace, key));
-    const flat = Object.fromEntries(Object.entries(preset).filter(([key]) => !(nested && key === 'agents') &&
-      !(key === 'extends' && typeof preset.extends === 'string') && !(key === 'marketplace' && (nested || activation))));
-    const entries = nested ? merge(flat, preset.agents) : flat;
+    const { nested, activation, entries } = presetEntries(preset);
     const parent = typeof preset.extends === 'string' ? resolve(preset.extends) : { agents: {}, marketplace: [] };
     const declaration = nested || activation ? preset.marketplace : undefined;
     const removed = new Set(declaration?.agents_remove ?? []);

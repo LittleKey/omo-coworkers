@@ -392,6 +392,10 @@ code.oc-badge { font-family: var(--oc-mono); font-size: 0.8571rem; }
   color: var(--oc-muted);
 }
 .oc-rail-list { display: flex; flex-direction: column; gap: 2px; }
+.oc-agent-actions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.oc-add-error { color: var(--oc-error-text); font-size: .8571rem; overflow-wrap: anywhere; }
+#add-agent-form { min-height: 0; display: flex; flex-direction: column; }
+#add-agent-modal .oc-modal-body { overflow-y: auto; }
 .oc-rail-item {
   width: 100%;
   display: flex;

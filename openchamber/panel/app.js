@@ -14,6 +14,8 @@ import { renderChangeReview } from './diff.js'
 import { createEditor } from './editor.js'
 import { createRecovery, createLegacy, parseLegacyOperation } from './recovery.js'
 import { browserId } from './id.js'
+import { agentState, setAgentEnabled, writeDisabledAgents } from './agent-state.js'
+import { validateNewAgent, insertAgent } from './add-agent.js'
 
 const trace = createDiagnostics()
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
@@ -25,6 +27,9 @@ let tab = 'roles'
 let selected = null
 let preview = null, previewText = '', previewError = '', renderedPreviewId = null
 let operationBusy = false, previewBusy = false, actionBusy = false, applied = false
+let publicationReceipt = null, publicationRefresh = '', publicationRefreshPending = false
+let previewSettings = null
+let previewEpoch = 0
 let logs=false, logTimer = null
 let catalog = { models: [], status: 'waiting', diagnostics: [] }
 let catalogRaw = null
@@ -152,6 +157,7 @@ const editor = createEditor({
 function changed({ quiet, focusAdd } = {}) {
   renderStatus()
   renderNav()
+  renderAgentInheritanceHint()
   if (quiet) { renderPreviewState(); return }
   renderPane()
   renderSettings()
@@ -197,10 +203,10 @@ function renderStatus() {
   const failed = checks.filter(item => item.status === 'failed').length
   const blocked = blockers()
   if (operationBusy || operations.length) { tabBadge.textContent = operationBusy ? '发布中…' : '待查询'; setTone(tabBadge, 'error') }
-  else if (applied) { tabBadge.textContent = '已写入 · 待重载'; setTone(tabBadge, 'success') }
+  else if (applied && !preview) { tabBadge.textContent = '已写入 · 待刷新'; setTone(tabBadge, 'success') }
   else if (blocked.length) { tabBadge.textContent = blocked.includes('FIELD_DRAFTS') ? '未完成字段输入' : blocked[0]; setTone(tabBadge, 'error') }
   else if (preview && !usablePreview(preview)) { tabBadge.textContent = '快照到期'; setTone(tabBadge, 'error') }
-  else if (preview && checks.length) { tabBadge.textContent = failed ? `自动检查 ${failed} 项未通过` : '自动检查通过'; setTone(tabBadge, failed ? 'error' : 'success') }
+  else if (preview && checks.length) { tabBadge.textContent = failed ? `自动检查 ${failed} 项未通过` : previewCurrent() && previewHasNoChanges() ? '无差异' : '自动检查通过'; setTone(tabBadge, failed ? 'error' : 'success') }
   else { tabBadge.textContent = previewError || '待预览'; setTone(tabBadge, previewError ? 'error' : 'warning') }
   renderStale()
 }
@@ -241,19 +247,33 @@ function renderHostMode() {
 }
 
 // ---- navigation rail ----
+function inheritedModelLabel(cfg) {
+  if (!cfg || Object.hasOwn(cfg, 'model')) return ''
+  if (cfg.inheritModelFrom === 'session') return '继承当前会话模型'
+  if (cfg.inheritModelFrom === 'orchestrator') return '继承 orchestrator 模型'
+  return ''
+}
+function renderAgentInheritanceHint() {
+  const hint = $('agent-inheritance-hint')
+  if (!hint) return
+  const entry = entries().find(item => item.key === selected && item.kind === 'agent')
+  const label = inheritedModelLabel(entry && parsedOrNull()?.agents?.[entry.path[1]])
+  hint.textContent = label ? `${label}；填写显式模型后将优先使用该模型。` : ''
+  hint.hidden = !label
+}
 function entries() {
   const doc = parsedOrNull()
   const list = []
   if (!doc) return list
-  const disabled = Array.isArray(doc.disabled_agents) ? doc.disabled_agents : []
   for (const role of Object.keys(objectValue(doc.agents) || {})) {
     const cfg = objectValue(doc.agents[role]) || {}
-    const off = disabled.includes(role)
-    list.push({ kind: 'agent', key: JSON.stringify(['agents', role]), path: ['agents', role], group: 'agents', label: role, sub: cfg.model || '(未设 model)', badge: off ? '已禁用' : (cfg.variant || '未设 variant'), tone: off ? 'warning' : '' })
+    const state = agentState(doc, role)
+    list.push({ kind: 'agent', key: JSON.stringify(['agents', role]), path: ['agents', role], group: 'agents', label: role, sub: cfg.model || inheritedModelLabel(cfg) || '(未设 model)', badge: state.error ? '状态待核对' : state.disabled ? '草稿已关闭' : (cfg.variant || '未设 variant'), tone: state.error || state.disabled ? 'warning' : '' })
   }
   for (const name of Object.keys(objectValue(doc.acpAgents) || {})) {
     const cfg = objectValue(doc.acpAgents[name]) || {}
-    list.push({ kind: 'acp', key: JSON.stringify(['acpAgents', name]), path: ['acpAgents', name], group: 'acp', label: name, sub: `wrapper: ${cfg.wrapperModel || '未设'}`, badge: 'ACP', tone: 'info' })
+    const state = agentState(doc, name, 'acp')
+    list.push({ kind: 'acp', key: JSON.stringify(['acpAgents', name]), path: ['acpAgents', name], group: 'acp', label: name, sub: `wrapper: ${cfg.wrapperModel || '未设'}`, badge: state.error ? '状态待核对' : state.disabled ? '草稿已关闭' : 'ACP · 草稿启用', tone: state.error || state.disabled ? 'warning' : 'info' })
   }
   const council = objectValue(doc.council)
   const presets = objectValue(council?.presets)
@@ -287,7 +307,7 @@ function renderNav() {
       scopeSelect.lastGroup = entry.group
       scopeSelect.append(h(document, 'optgroup', { label: groupLabels[entry.group] }))
     }
-    scopeSelect.lastChild.append(h(document, 'option', { value: entry.key, selected: entry.key === selected }, `${entry.group === 'agents' ? '角色' : entry.group === 'acp' ? 'ACP' : 'Council'} · ${entry.label} (${entry.sub})`))
+    scopeSelect.lastChild.append(h(document, 'option', { value: entry.key, selected: entry.key === selected }, `${entry.group === 'agents' ? '角色' : entry.group === 'acp' ? 'ACP' : 'Council'} · ${entry.label} (${entry.sub})${entry.group === 'acp' ? ` · ${entry.badge}` : ''}`))
   }
   scopeSelect.value = selected ?? ''
   for (const [group, node] of Object.entries(groups)) node.hidden = !list.some(entry => entry.group === group)
@@ -387,17 +407,28 @@ function knownStrings(path) {
   walk(parsedOrNull())
   return [...found]
 }
-function setRoleEnabled(ctx, role, enabled) {
+function setRoleEnabled(ctx, role, enabled, kind = 'agent') {
   if (!editor.commitText) return
   const doc = parsedOrNull()
-  // disabled_agents must be a real array before the switch may rewrite it; anything else is left as-is.
-  if (doc?.disabled_agents !== undefined && !Array.isArray(doc.disabled_agents)) { toast('error', '未完成', '顶层 disabled_agents 不是数组，无法切换角色启用状态；请在“原始 JSONC”中修正。'); return }
-  const list = Array.isArray(doc?.disabled_agents) ? [...doc.disabled_agents] : []
-  if (enabled === !list.includes(role)) return
   try {
-    if (!editor.commitText(editField(memory().text, ['disabled_agents'], enabled ? list.filter(item => item !== role) : [...list, role]), ctx)) return
+    if (!doc) throw new Error('草稿原文无法解析，请先修正原文。')
+    const list = setAgentEnabled(doc, role, enabled, kind)
+    if (!list) return
+    if (!editor.commitText(writeDisabledAgents(memory().text, list), ctx)) return
     changed({})
+    $('agent-enabled-toggle')?.focus?.()
   } catch (e) { toast('error', '未完成', e.message) }
+}
+function enabledSwitch(ctx, name, doc, kind = 'agent') {
+  const state = agentState(doc, name, kind)
+  return h(document, 'button', {
+    id: 'agent-enabled-toggle', class: 'oc-check', type: 'button', role: 'switch',
+    'aria-checked': String(!state.disabled), disabled: Boolean(state.error || state.reason),
+    onclick: () => setRoleEnabled(ctx, name, state.disabled, kind),
+  }, h(document, 'span', { class: 'oc-switch-track', 'aria-hidden': 'true' }),
+  h(document, 'span', { class: 'oc-check-text' },
+    h(document, 'span', { class: 'oc-check-label' }, kind === 'acp' ? '启用 ACP ' : '启用角色 ', h(document, 'code', { class: 'oc-badge', text: name })),
+    h(document, 'span', { class: 'oc-check-desc', text: state.error || state.reason || '仅修改草稿，保留原有配置。保存后待发布；发布并手动重载后生效，当前进程不受影响。' })))
 }
 function addMember(ctx, presetPath, raw, hint) {
   const key = raw.trim()
@@ -437,23 +468,20 @@ function renderPane() {
 }
 function renderAgent(pane, ctx, role, doc) {
   const cfg = objectValue(doc?.agents?.[role])
-  const disabled = Array.isArray(doc?.disabled_agents) && doc.disabled_agents.includes(role)
-  const stateBadge = badge(document, disabled ? '已在 disabled_agents 禁用' : '启用中', disabled ? 'warning' : 'success')
+  const state = agentState(doc, role)
+  const stateBadge = badge(document, state.error ? '状态待核对' : state.disabled ? '草稿已关闭' : '草稿启用', state.error || state.disabled ? 'warning' : 'success')
   const head = h(document, 'div', { class: 'oc-card' },
     h(document, 'div', { class: 'oc-card-head' }, h(document, 'div', null,
       h(document, 'h2', { class: 'oc-card-title', id: 'role-title', tabIndex: -1 }, h(document, 'span', { class: 'mono', text: `agents.${role}` }), ' ', stateBadge),
       h(document, 'p', { class: 'oc-card-desc', text: '模型与推理深度支持自由文本输入与目录建议；应用建议仅回填当前字段，不会重写其他角色。' }))))
-  head.append(h(document, 'button', {
-    class: 'oc-check', type: 'button', role: 'switch', 'aria-checked': String(!disabled), onclick: () => setRoleEnabled(ctx, role, disabled),
-  },
-    h(document, 'span', { class: 'oc-switch-track', 'aria-hidden': 'true' }),
-    h(document, 'span', { class: 'oc-check-text' },
-      h(document, 'span', { class: 'oc-check-label' }, '启用角色 ', h(document, 'code', { class: 'oc-badge', text: role })),
-      h(document, 'span', { class: 'oc-check-desc', text: '关闭后将该角色名加入顶层 disabled_agents 数组，保留原有字段配置。' }))))
+  head.append(enabledSwitch(ctx, role, doc))
   pane.append(head)
   if (!cfg) { pane.append(banner(document, 'warning', '角色字段不是对象', `agents.${role} 不是 JSON 对象，请在“原始 JSONC”中检查。`)); return }
   const modelCard = h(document, 'div', { class: 'oc-card' },
     h(document, 'div', { class: 'oc-card-head' }, h(document, 'h3', { class: 'oc-card-title', text: '模型与推理深度' }), badge(document, catalogLabel(), 'info')))
+  const inheritance = inheritedModelLabel(cfg)
+  modelCard.append(h(document, 'div', { id: 'agent-inheritance-hint', class: 'oc-field-hint', hidden: !inheritance,
+    text: inheritance ? `${inheritance}；填写显式模型后将优先使用该模型。` : '' }))
   const columns = h(document, 'div', { class: 'oc-two-col' })
   const modelPath = ['agents', role, 'model'], variantPath = ['agents', role, 'variant']
   combo(columns, ctx, { id: `model-input-${role}`, label: '模型标识 (model)', path: modelPath, placeholder: '输入或搜索 provider/model，支持自由文本', options: modelOptions, describe: describeModel, popupTitle: 'CLI 目录 · provenance: unverified' })
@@ -488,6 +516,7 @@ function renderAcp(pane, ctx, name, doc) {
   if (!cfg) { pane.append(banner(document, 'warning', 'ACP 字段不是对象', `acpAgents.${name} 不是 JSON 对象，请在“原始 JSONC”中检查。`)); return }
   const base = ['acpAgents', name]
   const card = h(document, 'div', { class: 'oc-card' }, h(document, 'div', { class: 'oc-card-head' }, h(document, 'h2', { class: 'oc-card-title mono', id: 'role-title', tabIndex: -1, text: `acpAgents.${name}` }), badge(document, '外部 ACP 代理', 'info')))
+  card.append(enabledSwitch(ctx, name, doc, 'acp'))
   combo(card, ctx, { id: `acp-wrapper-${name}`, label: '传输包装模型 (wrapperModel · 仅本地调用包装)', path: [...base, 'wrapperModel'], placeholder: '选择或输入 wrapperModel', options: modelOptions, describe: describeModel, popupTitle: 'CLI 目录 · provenance: unverified' })
   const row = h(document, 'div', { class: 'oc-two-col' })
   editor.scalar(row, [...base, 'command'], { label: '执行命令 (command)', mono: true, placeholder: '如 claude / agy', removable: true })
@@ -770,6 +799,29 @@ function blockers() {
 function canGenerate() {
   return Boolean(queue) && !busy() && !fieldDrafts.size && !queue.dirty() && queue.state.phase === 'saved' && Boolean(snapshot?.writeTarget)
 }
+// Behavior changes are included in changes by the service; prompt resources are separate.
+// Missing/unknown resource facts must never stand in for an empty publication.
+function previewHasNoChanges() {
+  return Array.isArray(preview?.changes) && preview.changes.length === 0 && Array.isArray(preview.assets)
+    && preview.assets.every(asset => typeof asset.hash === 'string' && asset.beforeHash === asset.hash)
+}
+function previewCurrent() {
+  return preview && usablePreview(preview) && !previewError && queue.state.phase === 'saved' && !queue.dirty() && !fieldDrafts.size
+    && queue.state.revision === preview.revision && memory().text === previewText && same(memory().settings, previewSettings)
+}
+function renderPublicationReceipt() {
+  $('publish-receipt').hidden = !publicationReceipt
+  if (!publicationReceipt) return
+  $('publish-receipt-text').textContent = `已发布修订 ${publicationReceipt.revision ?? '未知'} · ${publicationReceipt.operationId}。发布并重载后生效，当前进程不受影响。`
+  const current = previewCurrent()
+  $('publication-refresh-text').textContent = publicationRefresh === 'waiting' ? '发布成功，正在等待草稿保存并刷新预览…'
+    : publicationRefresh === 'failed' ? '发布成功，但预览刷新失败。成功回执已保留，可重试刷新。'
+      : publicationRefresh === 'blocked' ? '发布成功；当前草稿尚未完成保存或存在未完成输入。请处理后重试刷新。'
+        : current ? (previewHasNoChanges() ? '预览已刷新，没有待发布差异。' : `预览已刷新至修订 ${preview.revision}，仍有待发布变更。`)
+          : '成功回执已保留；当前草稿有新修改，请保存完成后刷新预览。'
+  $('publication-refresh-retry').hidden = current && publicationRefresh === 'ready'
+  $('publication-refresh-retry').disabled = busy() || operations.length > 0
+}
 // The target a preview was compiled for. ONE value feeds both the facts shown in the review area
 // and the targetId sent with the publish request (the service validates that id), so what is shown
 // is exactly what is sent. `target` carries the full facts (path, relative, targetId, rootId);
@@ -857,6 +909,7 @@ function renderPreviewAll() {
 }
 function renderPreviewState() {
   if (!queue) return
+  renderPublicationReceipt()
   const stateText = $('preview-state-text')
   if (!preview) stateText.hidden = true
   else {
@@ -902,12 +955,13 @@ function renderChecks() {
   renderWarnings()
   const blocked = blockers()
   const usable = preview ? usablePreview(preview) : false
-  $('publish-exec-btn').disabled = !(preview && usable && !blocked.length && !busy())
+  $('publish-exec-btn').disabled = !(preview && usable && !blocked.length && !busy() && !previewHasNoChanges())
   $('publish-hint-text').textContent = !preview ? (previewError ? `预览未生成：${previewError}` : '尚未生成发布预览')
     : !usable ? '快照已到期，请重新生成预览'
       : blocked.length ? `存在阻断项 (${blocked.join(', ')})，无法发布`
         : failed.length ? '自动检查未全部通过，无法发布'
-          : '自动检查已通过：发布固定快照，写入后需手动重载。'
+          : previewHasNoChanges() ? '此固定快照没有待发布差异，无需再次发布。'
+            : '自动检查已通过：发布固定快照，写入后需手动重载。'
 }
 // Reminders the service cannot verify, and every recovery handle this page still owes a result for.
 function renderWarnings() {
@@ -964,13 +1018,15 @@ function renderPendingDrafts() {
   }
 }
 async function openPreview() {
-  if (!canGenerate()) return
+  if (!canGenerate()) return false
+  const epoch = ++previewEpoch
   // Capture the revision and the text/hash actually saved at it BEFORE the request: the preview is
   // compiled from exactly that text, even when a later edit (N+1) is saved while the response is
   // still on its way. The pinned text shown as "本次固定原文" therefore always is revision N.
   const revision = queue.state.revision
   const savedText = queue.state.saved.text
   const savedHash = queue.state.hash
+  const savedSettings = structuredClone(queue.state.saved.settings)
   previewBusy = true
   applied = false
   renderPreviewState()
@@ -981,22 +1037,51 @@ async function openPreview() {
   }
   try {
     const next = await call('POST', '/workbench/preview', { revision, mode: 'publish' })
-    if (next.revision !== revision) stale(`服务端预览返回的修订（${next.revision}）与请求的固定修订（${revision}）不一致。`)
+    if (epoch !== previewEpoch) { /* An applied recovery result invalidated this pre-publication request. */ }
+    else if (next.revision !== revision) stale(`服务端预览返回的修订（${next.revision}）与请求的固定修订（${revision}）不一致。`)
     // sourceHash is the server hash of the compiled text; it must equal the saved draft hash of N.
     else if (typeof next.sourceHash === 'string' && savedHash && next.sourceHash !== savedHash) stale('服务端预览编译的原文与固定修订的已保存原文不一致。')
     else {
       preview = next
       previewText = savedText
+      previewSettings = savedSettings
       previewError = ''
     }
   } catch (e) {
-    previewError = error(e)
-    preview = null
+    if (epoch === previewEpoch) {
+      previewError = error(e)
+      preview = null
+    }
   } finally {
     previewBusy = false
   }
+  if (publicationReceipt && epoch === previewEpoch) publicationRefresh = preview ? 'ready' : 'failed'
   renderSettings()
   renderStatus()
+  if (publicationRefreshPending) await refreshAfterPublication()
+  return Boolean(preview)
+}
+// At most two saves: finish an existing flight, then flush edits made during it. If the
+// user keeps editing, stop and offer a refresh retry rather than chasing an unbounded queue.
+async function refreshAfterPublication() {
+  if (!publicationReceipt || busy() || operations.length) return
+  publicationRefreshPending = false
+  publicationRefresh = 'waiting'
+  actionBusy = true
+  renderPreviewState()
+  try {
+    for (let round = 0; round < 2; round++) {
+      if (fieldDrafts.size || ['failed', 'conflict', 'invalid'].includes(queue.state.phase)) break
+      if (!queue.dirty() && queue.state.phase === 'saved') break
+      await queue.flush()
+    }
+  } finally { actionBusy = false }
+  if (!canGenerate()) {
+    publicationRefresh = 'blocked'
+    renderSettings()
+    return
+  }
+  await openPreview()
 }
 // ---- publication recovery (one durable handle per operation; see recovery.js) ----
 // The host bridge is the only durable store; window.localStorage can be blocked in the sandboxed
@@ -1065,6 +1150,13 @@ async function handleOperation(result, handle) {
   if (result.state === 'applied') {
     await forget(handle)
     applied = true
+    publicationReceipt = { revision: handle.revision ?? result.revision ?? null, operationId: handle.operationId }
+    publicationRefresh = 'waiting'
+    publicationRefreshPending = true
+    previewEpoch++
+    preview = null
+    previewError = ''
+    renderedPreviewId = null
     toast('success', '所列配置变更已写入 · 待手动重载', '独立资源与运行态另行确认。')
     return
   }
@@ -1083,12 +1175,13 @@ async function queryOperations() {
     }
   }
   if (queue) { renderSettings(); renderStatus() }
+  if (publicationRefreshPending) await refreshAfterPublication()
 }
 async function publish() {
   // Single flight: the lock is taken before the first await, so consecutive clicks cannot
   // create a second id or a second request.
   if (!preview || !usablePreview(preview) || operationBusy || operations.length || !recoveryReady) return
-  if (blockers().length) return
+  if (blockers().length || previewHasNoChanges()) return
   // The posted targetId comes from the same value the review area displays (see previewTarget()).
   const target = previewTarget()
   if (!target) { toast('error', '发布目标不可用', '预览返回的目标标识缺失或不一致；未发送请求，请重新生成预览。'); return }
@@ -1129,6 +1222,7 @@ async function publish() {
   renderSettings()
   renderStatus()
   renderPreviewState()
+  if (publicationRefreshPending) await refreshAfterPublication()
 }
 async function confirmReplace(route, title) {
   if (!queue) return
@@ -1143,9 +1237,80 @@ async function confirmReplace(route, title) {
     toast('success', title, '私有草稿已更新并自动保存；未发布。')
   } else if (queue.state.error) error(queue.state.error)
   renderAll()
+  if (publicationRefreshPending) await refreshAfterPublication()
 }
 
 // ---- modals ----
+let addAgentFlight = false, addAgentGeneration = 0
+function clearAgentErrors() {
+  for (const key of ['id','model','inherit','form']) {
+    $(`add-agent-${key}-error`).hidden = true
+    $(`add-agent-${key}`)?.removeAttribute('aria-invalid')
+  }
+}
+function agentFormError(e) {
+  const key = ['id','model','inherit'].includes(e.field) ? e.field : 'form'
+  $(`add-agent-${key}-error`).textContent = e.message
+  $(`add-agent-${key}-error`).hidden = false
+  if (key !== 'form') { $(`add-agent-${key}`).setAttribute('aria-invalid','true'); $(`add-agent-${key}`).focus?.() }
+}
+function agentFormInput() {
+  return { id: $('add-agent-id').value, mode: $('add-agent-mode').value, model: $('add-agent-model').value,
+    inherit: $('add-agent-inherit').value, description: $('add-agent-description').value }
+}
+function agentFormGuard() {
+  if (!queue) throw new Error('草稿尚未连接，请稍后重试。')
+  if (fieldDrafts.size) throw new Error('还有未完成的字段输入，请先完成或修正这些字段；输入已保留。')
+  if (busy() || operations.length || ['failed','conflict'].includes(queue.state.phase)) throw new Error('请先处理保存失败或冲突，并等待进行中的操作结束后重试。')
+}
+function openAddAgent() {
+  if (!queue || $('add-agent-modal').open) return
+  addAgentGeneration++; addAgentFlight = false
+  $('add-agent-submit').disabled = false; $('add-agent-submit').textContent = '加入草稿'
+  for (const id of ['id','description','inherit']) $(`add-agent-${id}`).value = ''
+  $('add-agent-mode').value = 'model'
+  $('add-agent-model-wrap').hidden = false; $('add-agent-inherit-wrap').hidden = true
+  $('add-agent-model-mount').replaceChildren()
+  mountCombobox($('add-agent-model-mount'), { id: 'add-agent-model', label: '模型标识', value: '',
+    placeholder: '输入 provider/model 或选择目录建议', options: modelOptions, describe: describeModel,
+    popupTitle: '目录建议 · 可自由输入', doc: document, onApply: () => {} })
+  $('add-agent-model').setAttribute('aria-describedby','add-agent-model-error')
+  clearAgentErrors()
+  openDialog('add-agent-modal'); $('add-agent-id').focus?.()
+}
+async function submitAddAgent(event) {
+  event.preventDefault()
+  if (addAgentFlight || !$('add-agent-modal').open) return
+  clearAgentErrors()
+  try { agentFormGuard(); validateNewAgent(memory().text, agentFormInput()) } catch (e) { agentFormError(e); return }
+  addAgentFlight = true
+  const generation = addAgentGeneration
+  $('add-agent-submit').disabled = true; $('add-agent-submit').textContent = '核对名称…'
+  try {
+    const metadata = await call('GET','/workbench')
+    if (generation !== addAgentGeneration || !$('add-agent-modal').open) return
+    const names = metadata.targetAgentNames
+    if (!Array.isArray(names) || names.some(name => typeof name !== 'string')) throw new Error('暂时无法确认目标配置中的角色名称，输入已保留，请重试。')
+    // Never accept the remote draft: local edits/settings may have changed during this read.
+    agentFormGuard()
+    const text = memory().text
+    const addition = validateNewAgent(text, agentFormInput(), names)
+    const next = insertAgent(text, addition)
+    queue.editText(next)
+    invalidateUndo('新增角色后，先前的列表撤销记录已失效。')
+    selected = JSON.stringify(['agents',addition.id])
+    applied = false
+    closeDialog('add-agent-modal')
+    switchTab('roles'); renderAll(); $('role-title')?.focus?.()
+    toast('success','已加入私有草稿 · 待发布','正在自动保存；发布并手动重载后生效，当前进程不受影响。')
+  } catch (e) {
+    if (generation === addAgentGeneration && $('add-agent-modal').open) agentFormError(e)
+  } finally {
+    if (generation === addAgentGeneration) {
+      addAgentFlight = false; $('add-agent-submit').disabled = false; $('add-agent-submit').textContent = '加入草稿'
+    }
+  }
+}
 function rawBytes() { $('raw-byte-badge').textContent = `${bytes($('raw-jsonc-textarea').value).toLocaleString()} / 50,000 bytes` }
 function openRawModal() {
   $('raw-jsonc-textarea').value = memory().text
@@ -1194,7 +1359,7 @@ function switchTab(next, focus = false) {
   if (focus) $(`tab-${tab}`).focus?.()
 }
 function bind() {
-  for (const id of ['picker', 'raw-modal', 'diag-modal', 'data-dialog', 'import-dialog']) {
+  for (const id of ['picker', 'raw-modal', 'diag-modal', 'data-dialog', 'import-dialog', 'add-agent-modal']) {
     $(id).addEventListener('close', () => {
       const target = $(id).returnFocus
       // A delayed close may outlive a re-render; fall back to the live control with the same id.
@@ -1206,6 +1371,15 @@ function bind() {
     })
   }
   $('tab-roles').addEventListener('click', () => switchTab('roles'))
+  $('add-agent-btn').addEventListener('click', openAddAgent)
+  $('add-agent-form').addEventListener('submit', submitAddAgent)
+  for (const id of ['add-agent-close','add-agent-cancel']) $(id).addEventListener('click', () => closeDialog('add-agent-modal'))
+  $('add-agent-modal').addEventListener('close', () => { addAgentGeneration++; addAgentFlight = false })
+  $('add-agent-mode').addEventListener('change', () => {
+    $('add-agent-model-wrap').hidden = $('add-agent-mode').value !== 'model'
+    $('add-agent-inherit-wrap').hidden = $('add-agent-mode').value !== 'inherit'
+    clearAgentErrors()
+  })
   $('tab-settings').addEventListener('click', () => switchTab('settings'))
   for (const id of ['tab-roles', 'tab-settings']) $(id).addEventListener('keydown', event => {
     if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
@@ -1233,6 +1407,7 @@ function bind() {
     $(id).addEventListener('click', () => { queue.editSetting(key, !memory().settings[key]); renderSettings(); renderStatus() })
   }
   $('preview-generate-btn').addEventListener('click', openPreview)
+  $('publication-refresh-retry').addEventListener('click', refreshAfterPublication)
   $('view-pinned-btn').addEventListener('click', () => showData('本次固定草稿原文 · 发布时编译为受管 preset', previewText))
   $('publish-exec-btn').addEventListener('click', publish)
   $('mobile-scope-select').addEventListener('change', () => select($('mobile-scope-select').value))
