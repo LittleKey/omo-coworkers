@@ -11,7 +11,7 @@ import { NativeWorkbench } from '../openchamber/native-config/native-workbench.m
 import { hash, parse } from '../openchamber/native-config/native-primitives.mjs';
 import { createService } from '../openchamber/service/main.mjs';
 const jsonc = createRequire(import.meta.url)('../openchamber/native-config/vendor/jsonc-parser/main.js');
-const base = path.resolve('.opencode/work/preset-native/backend');
+const base = path.join(process.env.HOME, '.cache/omo-coworkers-tests/preset-native/backend');
 fs.mkdirSync(path.join(base, 'fixtures'), { recursive: true, mode: 0o700 });
 const dir = () => fs.mkdtempSync(path.join(base, 'fixtures/preset-'));
 const plain = value => JSON.parse(JSON.stringify(value));
@@ -19,11 +19,11 @@ const defaults = fs.readFileSync(new URL('../openchamber/native-config/defaults/
 const minimal = '{"agents":{"oracle":{"model":"fixture/model"}}}';
 const settings = { allowGlobalWrites: true, claudeGuardEnabled: false };
 const rejects = (fn, code) => assert.throws(fn, error => error.code === code && error.message === code);
-function fixture(text = '{}', source = minimal) {
+function fixture(text = '{}', source = minimal, { saveSource = true } = {}) {
   const root = dir(), directory = dir(), file = path.join(root, 'oh-my-opencode-slim.jsonc');
   fs.writeFileSync(file, text, { mode: 0o600 });
   const wb = new NativeWorkbench({ root, directory });
-  wb.save({ expectedRevision: 0, mutationId: 'mutation_fixture', text: source, settings });
+  if (saveSource) wb.save({ expectedRevision: 0, layerRevision: wb.snapshot().layers.revision, mutationId: 'mutation_fixture', text: source, settings });
   const preview = () => {
     const p = wb.preview({ revision: wb.snapshot().revision, mode: 'publish' });
     return { p, request: { operationId: `operation_${crypto.randomUUID()}`, previewId: p.previewId,
@@ -177,8 +177,9 @@ test('R3 native agent-map schema distinguishes flat custom agents/options/model 
   const imported = parse(importNativeSource(target));
   assert.deepEqual(plain(imported.agents), { agents: { options: { model: 42 } } });
   const f = fixture(target);
-  f.wb.importNative({ expectedRevision: 1, mutationId: 'mutation_shape', confirm: true });
-  assert.equal(f.wb.snapshot().draft.text, importNativeSource(target));
+  f.wb.importNative({ expectedRevision: 1, layerRevision: f.wb.snapshot().layers.revision, mutationId: 'mutation_shape', confirm: true });
+  assert.equal(f.wb.snapshot().draft.text, f.wb.snapshot().layers.lowerText);
+  assert.equal(parse(f.wb.snapshot().draft.text).agents.agents.options, undefined);
   assert.equal(fs.readFileSync(f.file, 'utf8'), target);
   const nested = parse(importNativeSource('{"preset":"p","presets":{"p":{"agents":{"custom":{"options":{"model":42}}}}}}'));
   assert.deepEqual(plain(nested.agents), { custom: { options: { model: 42 } } });
@@ -194,8 +195,9 @@ test('R4 only effective selected marketplace activation blocks explicit import b
     .filter(entry => entry.isFile()).map(entry => { const file = path.join(entry.parentPath ?? entry.path, entry.name); return [path.relative(directory, file), hash(fs.readFileSync(file))]; }));
   for (const target of active) {
     rejects(() => importNativeSource(target), 'UNSUPPORTED_PRESET_IMPORT');
-    const f = fixture(target), before = f.wb.snapshot(), privateFiles = files(f.directory);
-    rejects(() => f.wb.importNative({ expectedRevision: 1, mutationId: 'mutation_marketplace', confirm: true }), 'UNSUPPORTED_PRESET_IMPORT');
+    const f = fixture(target, minimal, { saveSource: false }), before = f.wb.snapshot(), privateFiles = files(f.directory);
+    assert.equal(before.layers.global.available, false);
+    rejects(() => f.wb.importNative({ expectedRevision: 0, layerRevision: f.wb.snapshot().layers.revision, mutationId: 'mutation_marketplace', confirm: true }), 'GLOBAL_UNAVAILABLE');
     assert.deepEqual(f.wb.snapshot(), before); assert.deepEqual(files(f.directory), privateFiles);
     assert.equal(fs.readFileSync(f.file, 'utf8'), target);
   }
@@ -231,8 +233,10 @@ test('explicit native import flattens selected parent/child/root aliases and inh
   assert.deepEqual(plain(source.future), { keep: true });
   assert.equal(Object.hasOwn(source, 'preset'), false); assert.equal(Object.hasOwn(source, 'presets'), false);
   const { wb, file } = fixture(text);
-  wb.importNative({ expectedRevision: 1, mutationId: 'mutation_import', confirm: true });
-  assert.equal(wb.snapshot().draft.text, importNativeSource(text)); assert.equal(fs.readFileSync(file, 'utf8'), text);
+  wb.importNative({ expectedRevision: 1, layerRevision: wb.snapshot().layers.revision, mutationId: 'mutation_import', confirm: true });
+  assert.equal(wb.snapshot().draft.text, wb.snapshot().layers.lowerText); assert.equal(fs.readFileSync(file, 'utf8'), text);
+  assert.equal(parse(wb.snapshot().draft.text).future, undefined);
+  assert.deepEqual(plain(parse(wb.snapshot().draft.text).agents.explorer), { ...plain(parse(defaults).agents.explorer), model: 'p/root', variant: 'high' });
   rejects(() => importNativeSource('{"preset":"missing","presets":{}}'), 'INVALID_NATIVE_TARGET');
 });
 
@@ -242,7 +246,7 @@ test('preview/private WAL never persist global credentials or candidate/diff; op
   const { wb, file, directory, preview } = fixture(target, defaults);
   const { p, request } = preview();
   const stored = wb.read('preview.json');
-  assert.equal(stored.format, 8); assert.equal(stored.text, defaults); assert.equal(stored.sourceHash, hash(defaults));
+  assert.equal(stored.format, 9); assert.equal(stored.text, defaults); assert.equal(stored.sourceHash, hash(defaults));
   assert.notEqual(stored.sourceHash, stored.candidateHash);
   assert.equal(JSON.stringify(p).includes(secret), false);
   assert.deepEqual(p.requiredConfirmations, []);
@@ -318,8 +322,8 @@ test('HTTP compiler errors are finite and operation rejection proves no WAL with
   const active = '{"preset":"p","presets":{"p":{"agents":{"oracle":{"model":"p/m"}},"marketplace":{"agents":["private-vendor/private-tool"]}}}}';
   fs.writeFileSync(file, active);
   const before = wb.snapshot();
-  const imported = await call('/workbench/import-native', { expectedRevision: 1, mutationId: 'mutation_http_import', confirm: true });
-  assert.equal(imported.status, 409); assert.equal(imported.value.error.code, 'UNSUPPORTED_PRESET_IMPORT');
+  const imported = await call('/workbench/import-native', { expectedRevision: 1, layerRevision: before.layers.revision, mutationId: 'mutation_http_import', confirm: true });
+  assert.equal(imported.status, 409); assert.equal(imported.value.error.code, 'GLOBAL_UNAVAILABLE');
   assert.equal(JSON.stringify(imported).includes('private-vendor'), false);
   assert.deepEqual(wb.snapshot(), before); assert.equal(fs.readFileSync(file, 'utf8'), active);
 });

@@ -8,7 +8,7 @@ import { NativeWorkbench } from '../openchamber/native-config/native-workbench.m
 import { harness, makeEvent, content } from './panel-harness.mjs';
 import { createDraftQueue } from '../openchamber/panel/model.js';
 
-const base = path.resolve('.opencode/work/optional-plugin-migration/settings/fixtures');
+const base = path.join(process.env.HOME, '.cache/omo-coworkers-tests/optional-plugin-migration/settings/fixtures');
 fs.mkdirSync(base, { recursive: true, mode: 0o700 });
 const FLAGS = ['claudeGuardEnabled', 'vibeguardEnabled', 'staleReasoningEnabled'];
 const off = { claudeGuardEnabled: false, vibeguardEnabled: false, staleReasoningEnabled: false };
@@ -25,7 +25,7 @@ function fixture(t) {
   return { root, directory, options, file, wb };
 }
 function save(wb, flags = off) {
-  return wb.save({ expectedRevision: wb.snapshot().revision, mutationId: crypto.randomUUID(), text: source,
+  return wb.save({ expectedRevision: wb.snapshot().revision, layerRevision: wb.snapshot().layers.revision, mutationId: crypto.randomUUID(), text: source,
     settings: { allowGlobalWrites: true, ...flags } });
 }
 function preview(wb) {
@@ -70,7 +70,7 @@ test('invalid v2 flags fail closed; no legacy environment or global rules can en
 test('legacy two-key private metadata is only projected on read; saves preserve newer flags and replay identity', t => {
   const { wb, root, directory } = fixture(t);
   save(wb);
-  const meta = wb.read('metadata.json'); meta.settings = { allowGlobalWrites: true, claudeGuardEnabled: true };
+  const meta = wb.read('metadata.json'); delete meta.provenance; meta.settings = { allowGlobalWrites: true, claudeGuardEnabled: true };
   wb.put('metadata.json', meta);
   const file = path.join(wb.directory, 'metadata.json'), before = fs.readFileSync(file, 'utf8');
   const reloaded = new NativeWorkbench({ root, directory });
@@ -91,7 +91,7 @@ test('three independent effects bind preview/digest/WAL/readback without enterin
     updateBehaviorSettings({ ...options, revision: readBehaviorSettings(options).revision, ...off });
     const flags = { ...off, [key]: true }; save(wb, flags);
     const { p, body } = preview(wb), stored = wb.read('preview.json');
-    assert.equal(stored.format, 8);
+    assert.equal(stored.format, 9);
     assert.deepEqual(project(stored.settings), flags);
     assert.ok(p.changes.some(change => change.keys.join('.') === `@metadata.${key}` && change.after === true));
     assert.ok(p.warnings.some(warning => /重新加载|重载|本地行为/.test(warning.message)));

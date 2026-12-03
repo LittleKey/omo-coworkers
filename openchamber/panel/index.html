@@ -23,6 +23,20 @@
     </div>
   </header>
 
+  <section id="layer-overview" class="oc-layer-overview" aria-label="配置差异" hidden>
+    <div id="layer-controls" hidden>
+      <div class="oc-row"><strong id="layer-count"></strong><span id="layer-count-detail" class="oc-small oc-muted"></span><span class="oc-spacer"></span>
+        <button id="layer-all" class="oc-btn oc-btn-xs" type="button" aria-pressed="true">全部字段</button>
+        <button id="layer-pending" class="oc-btn oc-btn-xs" type="button" aria-pressed="false">只看待发布</button>
+        <button id="layer-summary" class="oc-btn oc-btn-xs" type="button">发布摘要</button>
+      </div>
+      <p class="oc-field-hint">安装或更新插件后，新增的默认配置会在发布时补齐。</p>
+    </div>
+    <div id="layer-legacy" hidden><strong>选择这份已保存草稿的使用方式</strong><p class="oc-field-hint">旧草稿未记录修改来源。选择后才能预览发布；原始草稿会保留备份。</p><div class="oc-row">
+      <button id="layer-adopt-saved" type="button" class="oc-btn">采用已保存草稿</button><button id="layer-adopt-global" type="button" class="oc-btn">继承全局配置</button>
+    </div></div>
+    <p id="layer-unavailable" class="oc-field-hint" hidden></p>
+  </section>
   <section id="context-bar" class="oc-context-bar" data-mobile-open="false" aria-label="工作区上下文与草稿操作">
     <button id="ctx-tools-toggle" type="button" class="oc-ctx-mobile-toggle" aria-expanded="false" aria-controls="context-body">
       <span class="oc-row">工作区目录与草稿工具 <span id="ctx-tools-count" class="oc-badge oc-ctx-count">6 项</span></span>
@@ -79,6 +93,7 @@
   </section>
 
   <section id="view-settings" class="oc-detail" role="tabpanel" aria-labelledby="tab-settings" hidden>
+    <div id="layer-publish-summary" class="oc-card" hidden></div>
     <div class="oc-card">
       <div class="oc-card-head">
         <div>

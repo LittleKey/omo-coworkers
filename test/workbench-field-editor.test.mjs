@@ -51,7 +51,7 @@ test('roles view mirrors prototype structure: rail groups, badges, cards, ordere
   assert.equal(byClass(a.$('rail-council'), 'oc-rail-item-name')[0].textContent, 'presets.default')
   assert.equal(byClass(a.$('rail-council'), 'oc-rail-item-sub')[0].textContent, '2 个议会成员')
   const pane = content(a.pane())
-  for (const expected of ['agents.designer', '启用中', '启用角色', '模型与推理深度', '模型标识 (model)', '推理深度 (variant)', '技能列表 (skills)', '2 项 · 显式数组', '批量粘贴', 'MCP 工具 (mcps)', '未设置 · 省略键', '原样保留的附加键 (1)', '高级字段可编辑', '高级字段']) assert.ok(pane.includes(expected), expected)
+  for (const expected of ['agents.designer', '草稿启用', '启用角色', '模型与推理深度', '模型标识 (model)', '推理深度 (variant)', '技能列表 (skills)', '2 项 · 显式数组', '批量粘贴', 'MCP 工具 (mcps)', '未设置 · 省略键', '原样保留的附加键 (1)', '高级字段可编辑', '高级字段']) assert.ok(pane.includes(expected), expected)
   assert.equal(a.$('model-input-designer').value, 'custom/a')
   assert.equal(a.$('variant-input-designer').value, 'manual')
   assert.equal(byClass(a.$('editor-pane'), 'oc-check')[0].attributes['aria-checked'], 'true')
@@ -65,14 +65,14 @@ test('role switch edits top-level disabled_agents and keeps comments and other f
   byClass(a.pane(), 'oc-check')[0].click()
   await a.save()
   const doc = lastDraft(a)
-  assert.deepEqual(doc.disabled_agents, ['designer'])
+  assert.deepEqual(doc.disabled_agents, ['observer', 'designer'], 'omitted disabled_agents inherits native observer default')
   assert.ok(lastText(a).startsWith('// keep header'))
   assert.equal(doc.agents.designer.model, 'custom/a')
-  assert.equal(byClass(rail(a, 'rail-agents', ['agents', 'designer']), 'oc-badge')[0].textContent, '已禁用')
-  assert.ok(content(a.pane()).includes('已在 disabled_agents 禁用'))
+  assert.equal(byClass(rail(a, 'rail-agents', ['agents', 'designer']), 'oc-badge')[0].textContent, '草稿已关闭')
+  assert.equal(byClass(a.pane(), 'oc-check')[0].attributes['aria-checked'], 'false')
   byClass(a.pane(), 'oc-check')[0].click()
   await a.save()
-  assert.deepEqual(lastDraft(a).disabled_agents, [])
+  assert.deepEqual(lastDraft(a).disabled_agents, ['observer'])
 })
 
 test('model combobox: free typing commits without catalog and without re-render; badge and long readout follow', async () => {
@@ -940,8 +940,10 @@ test('R10: malformed list values stay verbatim in an error state without array c
   check('acp:claude:args', '{}')
   assert.equal(a.patchBodies().length, 0, 'a malformed draft is never normalized')
   rail(a, 'rail-agents', ['agents', 'designer']).click()
-  byClass(a.$('editor-pane'), 'oc-check')[0].click()
-  assert.match(toastText(a), /不是数组/, 'a non-array disabled_agents cannot be toggled')
+  const disabledToggle = byClass(a.$('editor-pane'), 'oc-check')[0]
+  assert.equal(disabledToggle.disabled, true, 'a non-array disabled_agents cannot be toggled')
+  assert.match(content(disabledToggle), /disabled_agents 必须是字符串数组/, 'the disabled control explains the invalid value')
+  disabledToggle.click()
   assert.equal(a.patchBodies().length, 0)
   // Stale handlers: controls mounted on a valid array keep firing after the raw text turned the
   // field into a non-array. They must refuse (session guard) instead of reaching findIndex.

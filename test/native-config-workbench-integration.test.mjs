@@ -8,7 +8,7 @@ import { modelId } from '../openchamber/panel/model.js';
 import { parse, hash } from '../openchamber/native-config/native-primitives.mjs';
 import { readBehaviorSettings } from '../openchamber/service/behavior-settings.mjs';
 
-const fixtures = path.resolve('.opencode/work/workbench-fixtures');
+const fixtures = path.join(process.env.HOME, '.cache/omo-coworkers-tests/workbench-fixtures');
 fs.mkdirSync(fixtures, { recursive: true, mode: 0o700 });
 const directory = () => fs.mkdtempSync(path.join(fixtures, 'integration-'));
 
@@ -63,7 +63,7 @@ test('actual authenticated v5 HTTP source autosave → incremental preset previe
     candidate.agents.oracle.model = 'magpie/agy-cli/model/with/slashes';
     const text = JSON.stringify(candidate);
     const saved = await call('PATCH', '/workbench/draft', {
-      expectedRevision: 0, mutationId: 'integration_save', text,
+      expectedRevision: 0, layerRevision: initial.layers.revision, mutationId: 'integration_save', text,
       settings: {allowGlobalWrites:true,claudeGuardEnabled:false,vibeguardEnabled:true,staleReasoningEnabled:true},
     });
     assert.equal(saved.status, 200);

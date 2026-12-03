@@ -5,7 +5,7 @@ import path from 'node:path';
 import { createService } from '../openchamber/service/main.mjs';
 
 test('v5 explicit native import preserves ACP native fields; managed preset publication is gated by machine checks, not attestations', async () => {
-  const base = path.resolve('.opencode/work/workbench-fixtures');
+  const base = path.join(process.env.HOME, '.cache/omo-coworkers-tests/workbench-fixtures');
   fs.mkdirSync(base, { recursive: true, mode: 0o700 });
   const root = fs.mkdtempSync(path.join(base, 'acp-http-'));
   const dataDir = fs.mkdtempSync(path.join(base, 'acp-private-'));
@@ -23,15 +23,16 @@ test('v5 explicit native import preserves ACP native fields; managed preset publ
     return { status:response.status, body:await response.json() };
   };
   try {
-    assert.equal((await call('/workbench/import-native',{expectedRevision:0,mutationId:'http_import_1',confirm:true})).status,200);
+    const initial = (await call('/workbench')).body;
+    assert.equal((await call('/workbench/import-native',{expectedRevision:0,layerRevision:initial.layers.revision,mutationId:'http_import_1',confirm:true})).status,200);
     const snapshot = (await call('/workbench')).body;
     const draft = JSON.parse(snapshot.draft.text);
     assert.equal(draft.acpAgents.claude.permissionMode, 'reject');
     assert.equal(draft.acpAgents.claude.timeoutMs, 2147483647);
-    assert.equal(draft.acpAgents.claude.env.TOKEN, 'fixture-secret');
+    assert.equal(draft.acpAgents.claude.env.TOKEN, undefined);
     Object.assign(draft.acpAgents.claude, {wrapperModel:'fixture/wrapper',args:['new'],cwd:'relative',permissionMode:'ask'});
     draft.acpAgents.claude.env.CLAUDE_CODE_DISABLE_CLAUDE_MDS='1';
-    assert.equal((await call('/workbench/draft', {expectedRevision:1,mutationId:'http_save_1',text:JSON.stringify(draft),
+    assert.equal((await call('/workbench/draft', {expectedRevision:1,layerRevision:snapshot.layers.revision,mutationId:'http_save_1',text:JSON.stringify(draft),
       settings:{allowGlobalWrites:true,claudeGuardEnabled:false}},'PATCH')).status,200);
     const previewResponse = await call('/workbench/preview',{revision:2,mode:'publish'});
     assert.equal(previewResponse.status,200);

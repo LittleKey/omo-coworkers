@@ -1,6 +1,6 @@
 import { browserId } from './id.js'
 export const VERSION = "9.4.0"
-const routes=new Set(["GET /workbench","GET /models","POST /workbench/context","PATCH /workbench/draft","POST /workbench/import-native","POST /workbench/reset-defaults","POST /workbench/preview","POST /workbench/operations"])
+const routes=new Set(["GET /workbench","GET /models","POST /workbench/context","PATCH /workbench/draft","POST /workbench/import-native","POST /workbench/reset-defaults","POST /workbench/adopt-layers","POST /workbench/preview","POST /workbench/operations"])
 function catalogRoute(method,path){
   if(method!=="GET"||!path.startsWith("/models?")||path.includes("#"))return false
   try{const raw=path.slice(8),p=new URLSearchParams(raw);for(const part of raw.split("&"))decodeURIComponent(part)
@@ -59,19 +59,20 @@ export function parseNative(text){
 const fromSnapshot=s=>({text:s.draft.text,settings:clone(s.settings)})
 export function createDraftQueue(snapshot,send,onChange=()=>{},schedule=setTimeout,cancel=clearTimeout){
   if(snapshot.apiVersion!==5||typeof snapshot.draft?.text!=="string"||!snapshot.settings)throw new Error("需要原生工作台 API v5")
-  const state={memory:fromSnapshot(snapshot),saved:fromSnapshot(snapshot),revision:snapshot.revision,hash:snapshot.draft.hash,phase:"saved",invalid:""}
+  const state={memory:fromSnapshot(snapshot),saved:fromSnapshot(snapshot),revision:snapshot.revision,hash:snapshot.draft.hash,layers:clone(snapshot.layers),phase:"saved",invalid:""}
   let timer,inflight=null,retry=null,external=null
   const dirty=()=>!equal(state.memory,state.saved)
   function validate(){try{parseNative(state.memory.text);state.invalid=""}catch(e){state.invalid=e.message}}
   const tooLarge=()=>new TextEncoder().encode(state.memory.text).length>50000
   function changed(){cancel(timer);validate();if(inflight||["failed","conflict"].includes(state.phase)){onChange();return}state.phase=tooLarge()?"invalid":dirty()?"waiting":"saved";if(state.phase==="waiting")timer=schedule(flush,300);onChange()}
-  function receipt(result,sent){state.saved=clone(result.replayed?sent:{text:result.draft.text,settings:result.settings});state.revision=result.revision;state.hash=result.draft?.hash??null}
-  function failure(e){state.error=e;state.phase=e.code==="STALE_REVISION"?"conflict":"failed"}
+  const layerToken=()=>state.layers?.revision?{layerRevision:state.layers.revision}:{}
+  function receipt(result,sent){state.saved=clone(result.replayed?sent:{text:result.draft.text,settings:result.settings});state.revision=result.revision;state.hash=result.draft?.hash??null;if(result.layers)state.layers=clone(result.layers)}
+  function failure(e){state.error=e;state.phase=["STALE_REVISION","LAYER_REVISION_STALE"].includes(e.code)?"conflict":"failed"}
   function flush(){
     if(inflight)return inflight
     if(external||(tooLarge()&&!retry)||["failed","conflict"].includes(state.phase)||(!retry&&!dirty()))return Promise.resolve()
     cancel(timer)
-    const body=retry??{expectedRevision:state.revision,mutationId:browserId(),...clone(state.memory)}
+    const body=retry??{expectedRevision:state.revision,mutationId:browserId(),...layerToken(),...clone(state.memory)}
     state.phase="saving"
     inflight=Promise.resolve().then(()=>send(body)).then(result=>{receipt(result,{text:body.text,settings:body.settings});retry=null;state.phase="saved"},e=>{retry=body;failure(e)}).finally(()=>{inflight=null;onChange();if(state.phase==="saved")changed()})
     onChange();return inflight
@@ -85,7 +86,7 @@ export function createDraftQueue(snapshot,send,onChange=()=>{},schedule=setTimeo
     if(!tooLarge()&&dirty())await flush()
     if(["failed","conflict"].includes(state.phase))throw new Error("请先处理草稿保存状态")
     cancel(timer)
-    external={body:{expectedRevision:state.revision,mutationId:browserId(),confirm:true},before,sendReplace,readLatest}
+    external={body:{expectedRevision:state.revision,mutationId:browserId(),confirm:true,...layerToken()},before,sendReplace,readLatest}
     return runReplace()
   }
   function runReplace(){
@@ -102,5 +103,5 @@ export function createDraftQueue(snapshot,send,onChange=()=>{},schedule=setTimeo
   return {state,dirty,changed,flush,replace,
     editText(text){state.memory.text=text;changed()},editSetting(key,value){if(!["allowGlobalWrites","claudeGuardEnabled","vibeguardEnabled","staleReasoningEnabled"].includes(key))throw new Error("INVALID_SETTING");state.memory.settings[key]=value;changed()},
     retry(){if(state.phase!=="failed")return Promise.resolve();if(external)return runReplace();state.phase="waiting";return flush()},
-    acceptLatest(next){if(inflight)throw new Error("正在保存");cancel(timer);retry=null;external=null;state.memory=fromSnapshot(next);state.saved=fromSnapshot(next);state.revision=next.revision;state.hash=next.draft.hash;state.phase="saved";changed()}}
+     acceptLatest(next){if(inflight)throw new Error("正在保存");cancel(timer);retry=null;external=null;state.memory=fromSnapshot(next);state.saved=fromSnapshot(next);state.revision=next.revision;state.hash=next.draft.hash;state.layers=clone(next.layers);state.phase="saved";changed()}}
 }

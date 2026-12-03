@@ -96,7 +96,7 @@ export function createEditor({ doc = document, drafts, readText, commit, onChang
     const draft = drafts.get(key)
     const id = domId(path)
     const mine = session
-    const field = h(doc, 'div', { class: 'oc-field', 'data-path': path.join('.') })
+    const field = h(doc, 'div', { class: 'oc-field', 'data-path': path.join('.'), 'data-layer-path': JSON.stringify(path) })
     field.append(h(doc, 'label', { class: 'oc-field-label', for: id, text: label }))
     let control
     if (choices) {

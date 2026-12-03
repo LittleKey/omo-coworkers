@@ -9,7 +9,7 @@ import { hash } from '../openchamber/native-config/native-primitives.mjs';
 // Publication is gated by machine checks the service runs itself. These tests
 // prove the pre-WAL boundaries of that format: nothing is journaled or written
 // unless the current preview format, its executed checks and the target agree.
-const base = path.resolve('.opencode/work/native-json-backend/fixtures');
+const base = path.join(process.env.HOME, '.cache/omo-coworkers-tests/native-json-backend/fixtures');
 fs.mkdirSync(base, { recursive: true, mode: 0o700 });
 const dir = () => fs.mkdtempSync(path.join(base, 'checks-'));
 const minimal = '{"agents":{"oracle":{"model":"fixture/model"}}}';
@@ -22,7 +22,7 @@ function fixture(text = '{}') {
   return { root, directory, file, wb: new NativeWorkbench({ root, directory }) };
 }
 const save = (wb, text = minimal, extra = {}) =>
-  wb.save({ expectedRevision: wb.snapshot().revision, mutationId: `mutation_${crypto.randomUUID()}`, text, settings, ...extra });
+  wb.save({ expectedRevision: wb.snapshot().revision, layerRevision: wb.snapshot().layers.revision, mutationId: `mutation_${crypto.randomUUID()}`, text, settings, ...extra });
 // The current client envelope: no attestation is echoed.
 function preview(wb) {
   const p = wb.preview({ revision: wb.snapshot().revision, mode: 'publish' });
@@ -35,7 +35,7 @@ const refused = (wb, request, code) => assert.throws(() => wb.operation(request)
 test('preview reports the checks the service executed and reminders it cannot verify; it issues no attestation list', () => {
   const { wb, file } = fixture(); save(wb);
   const { p } = preview(wb), stored = wb.read('preview.json');
-  assert.equal(stored.format, 8);
+  assert.equal(stored.format, 9);
   assert.deepEqual(Object.keys(stored).sort(), ['format', 'previewId', 'revision', 'text', 'sourceHash', 'candidateHash', 'diffDigest',
     'assets', 'settings', 'requiredConfirmations', 'checks', 'warnings', 'target', 'beforeHash', 'behaviorRevision', 'expiresAt'].sort());
   assert.deepEqual(p.requiredConfirmations, []);

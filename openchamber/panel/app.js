@@ -16,6 +16,7 @@ import { createRecovery, createLegacy, parseLegacyOperation } from './recovery.j
 import { browserId } from './id.js'
 import { agentState, setAgentEnabled, writeDisabledAgents } from './agent-state.js'
 import { validateNewAgent, insertAgent } from './add-agent.js'
+import { reviewLayers, layerValue, fieldLayerRecords } from './layers.js'
 
 const trace = createDiagnostics()
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
@@ -39,6 +40,7 @@ const ui = { listState: {}, undo: null, undoMsg: '' }
 let pickerOrigin = null
 let confirmAction = null
 let pickerActive = -1
+let pendingOnly = false
 // Publication recovery. Every in-flight or unresolved publish owns one durable handle
 // (recovery.js); a restored handle is queried by its own id and never re-sent.
 let operations = [] // { key?, legacy?, operationId, revision, state, runtime, code }
@@ -50,6 +52,98 @@ let recoveryInvalid = [] // stored values that are not valid records: shown, nev
 const memory = () => queue.state.memory
 const parsedOrNull = () => { try { return parseNative(memory().text) } catch { return null } }
 const busy = () => operationBusy || previewBusy || actionBusy
+
+function layerReview() {
+  return queue ? reviewLayers({ layers: queue.state.layers, defaults: snapshot?.defaults, ...memory() }) : { available:false, records:[] }
+}
+function restoreLayer(record) {
+  if (fieldDrafts.size) { toast('warning','存在未完成输入','请先完成或取消字段输入后再恢复。'); return }
+  if (record.scope === 'behavior') queue.editSetting(record.path[0], record.lower.value)
+  else {
+    try { queue.editText(editField(memory().text, record.path, record.lower.value, { remove: !record.lower.present })) }
+    catch (e) { error(e); return }
+  }
+  invalidateUndo('恢复字段后，先前的列表撤销记录已失效。')
+  renderAll()
+}
+function layerComparison(record) {
+  const detail = h(document,'details',{class:'oc-layer-compare'})
+  detail.append(h(document,'summary',{text:record.status === 'fill' ? '默认待补齐' : '对比','aria-label':record.status === 'fill' ? '默认待补齐，展开对比' : '草稿已修改，展开对比'}))
+  const body = h(document,'div',{class:'oc-layer-values'})
+  for (const [label,value] of [['全局',record.global],['当前',record.current],['默认',record.default]]) {
+    body.append(h(document,'div',null,h(document,'span',{class:'oc-muted',text:label}),h(document,'pre',{class:'mono',text:layerValue(value)})))
+  }
+  if (record.status === 'draft') body.append(button(document,record.global.present ? '恢复全局' : '撤销草稿修改',{className:'oc-btn-xs',onClick:()=>restoreLayer(record)}))
+  detail.append(body)
+  return detail
+}
+function renderLayerOverview() {
+  const box = $('layer-overview')
+  if (!box) return
+  const layers = queue.state.layers, review = layerReview()
+  box.hidden = !layers
+  $('layer-legacy').hidden = layers?.mode !== 'legacy-unresolved'
+  $('layer-controls').hidden = !review.available
+  $('layer-unavailable').hidden = !layers || review.available || layers.mode === 'legacy-unresolved'
+  $('layer-unavailable').textContent = review.invalid ? '草稿原文尚未完成，差异暂不可用；原文与输入已保留。' : '暂时无法读取全局配置，差异暂不可用。'
+  if (!review.available) return
+  const draft = review.pending.filter(r=>r.status==='draft').length, fill = review.pending.length-draft
+  $('layer-count').textContent = `${review.pending.length} 项待发布`
+  $('layer-count-detail').textContent = `${draft} 修改 · ${fill} 补齐`
+  $('layer-all').setAttribute('aria-pressed',String(!pendingOnly))
+  $('layer-pending').setAttribute('aria-pressed',String(pendingOnly))
+}
+function renderLayerMarks() {
+  if (!queue?.state.layers) return
+  const review = layerReview()
+  for (const [id,key] of [['toggle-claude-guard','claudeGuardEnabled'],['settings-vibeguard-toggle','vibeguardEnabled'],['settings-stale-reasoning-toggle','staleReasoningEnabled']]) {
+    const control = $(id)
+    if (!control?.parentNode) continue
+    let wrap = control.parentNode
+    if (!wrap.classList.contains('oc-layer-setting')) {
+      wrap = h(document,'div',{class:'oc-layer-setting','data-layer-path':JSON.stringify([key]),'data-layer-scope':'behavior'})
+      control.parentNode.insertBefore(wrap,control); wrap.append(control)
+    }
+  }
+  for (const node of document.querySelectorAll('[data-layer-path]')) {
+    const path = JSON.parse(node.getAttribute('data-layer-path')), scope = node.getAttribute('data-layer-scope') || 'native'
+    const records = fieldLayerRecords(review.records,path,scope).filter(r=>r.status!=='global')
+    const old = [...node.children].filter(n=>n.classList?.contains('oc-layer-compare'))
+    const signature = records.length ? JSON.stringify(records) : ''
+    if (node.layerSignature !== signature) {
+      old.forEach(n=>n.remove())
+      for (const record of records) {
+        const next=layerComparison(record)
+        if (records.length>1) next.firstChild.append(` · ${record.path.slice(path.length).join('.')}`)
+        if (old.some(n=>n.open)) next.open=true
+        node.append(next)
+      }
+      node.layerSignature = signature
+    }
+    node.classList.remove('oc-layer-draft','oc-layer-fill')
+    if (signature) node.classList.add(`oc-layer-${records.some(r=>r.status==='draft')?'draft':'fill'}`)
+    // Never hide a focused or unfinished editor while its live value returns to global.
+    const held = fieldDrafts.has(JSON.stringify(path)) || node.contains(document.activeElement)
+    node.hidden = Boolean(review.available && pendingOnly && !signature && !held)
+  }
+  const summary = $('layer-publish-summary')
+  if (summary) {
+    summary.hidden = !review.available
+    summary.replaceChildren()
+    if (review.available) {
+      summary.append(h(document,'h3',{class:'oc-card-title',text:'当前待发布内容'}))
+      for (const [status,title] of [['draft','草稿修改'],['fill','默认待补齐']]) {
+        const records = review.pending.filter(r=>r.status===status)
+        if (!records.length) continue
+        const group = h(document,'details',{class:'oc-layer-group'},h(document,'summary',{text:`${title} · ${records.length} 项`}))
+        for (const record of records) group.append(h(document,'div',{class:'oc-layer-summary-item'},h(document,'code',{text:record.path.join('.')}),h(document,'pre',{text:`${layerValue(record.global)} → ${layerValue(record.current)}`})))
+        summary.append(group)
+      }
+      if (!review.pending.length) summary.append(h(document,'p',{class:'oc-muted',text:'没有待发布的字段差异。'}))
+      summary.append(h(document,'p',{class:'oc-field-hint',text:'仅本扩展支持的配置；实际写入内容以生成的固定预览为准。'}))
+    }
+  }
+}
 
 // Server machine checks (read-only results) and reminders. Nothing here is a human attestation.
 const checkLabels = {
@@ -158,7 +252,7 @@ function changed({ quiet, focusAdd } = {}) {
   renderStatus()
   renderNav()
   renderAgentInheritanceHint()
-  if (quiet) { renderPreviewState(); return }
+  if (quiet) { renderLayerMarks(); renderPreviewState(); return }
   renderPane()
   renderSettings()
   if (focusAdd) focusAddInput(focusAdd)
@@ -166,6 +260,7 @@ function changed({ quiet, focusAdd } = {}) {
 function stateChanged() {
   if (!queue) return
   renderStatus()
+  renderLayerMarks()
   renderPreviewState()
 }
 function invalidateUndo(message) {
@@ -187,6 +282,7 @@ function renderAll() {
 // ---- status / badges ----
 function renderStatus() {
   if (!queue) return
+  renderLayerOverview()
   const state = queue.state
   let tone = 'success', text = `已保存 · rev ${state.revision}`
   if (state.phase === 'conflict') { tone = 'error'; text = `冲突 ${state.error?.code || 'STALE_REVISION'} (本地 rev ${state.revision})` }
@@ -289,6 +385,7 @@ function entries() {
 }
 function renderNav() {
   const list = entries()
+  const pending = layerReview().pending || []
   if (!list.some(entry => entry.key === selected)) selected = list[0]?.key ?? null
   const groups = { agents: $('rail-agents'), acp: $('rail-acp'), council: $('rail-council') }
   for (const node of Object.values(groups)) node.replaceChildren()
@@ -297,17 +394,18 @@ function renderNav() {
   scopeSelect.lastGroup = null
   const groupLabels = { agents: '核心角色 (agents)', acp: '外部 ACP (acpAgents)', council: '议会花名册 (council)' }
   for (const entry of list) {
+    const count = pending.filter(r => r.scope === 'native' && entry.path.every((v,i) => r.path[i] === v)).length
     groups[entry.group].append(h(document, 'button', {
       class: 'oc-rail-item', type: 'button', 'data-key': entry.key, 'aria-current': entry.key === selected ? 'true' : 'false',
       onclick: () => select(entry.key),
     },
       h(document, 'span', { class: 'oc-rail-item-main' }, h(document, 'span', { class: 'oc-rail-item-name', text: entry.label }), h(document, 'span', { class: 'oc-rail-item-sub', text: entry.sub })),
-      badge(document, entry.badge, entry.tone)))
+      count ? badge(document, `${count} 待发布`, 'warning') : badge(document, entry.badge, entry.tone)))
     if (!scopeSelect.lastGroup || scopeSelect.lastGroup !== entry.group) {
       scopeSelect.lastGroup = entry.group
       scopeSelect.append(h(document, 'optgroup', { label: groupLabels[entry.group] }))
     }
-    scopeSelect.lastChild.append(h(document, 'option', { value: entry.key, selected: entry.key === selected }, `${entry.group === 'agents' ? '角色' : entry.group === 'acp' ? 'ACP' : 'Council'} · ${entry.label} (${entry.sub})${entry.group === 'acp' ? ` · ${entry.badge}` : ''}`))
+    scopeSelect.lastChild.append(h(document, 'option', { value: entry.key, selected: entry.key === selected }, `${entry.group === 'agents' ? '角色' : entry.group === 'acp' ? 'ACP' : 'Council'} · ${entry.label}${count ? ` · ${count} 待发布` : ''} (${entry.sub})${entry.group === 'acp' ? ` · ${entry.badge}` : ''}`))
   }
   scopeSelect.value = selected ?? ''
   for (const [group, node] of Object.entries(groups)) node.hidden = !list.some(entry => entry.group === group)
@@ -335,7 +433,9 @@ function beginContext() {
   return ctx
 }
 function mountList(parent, ctx, path, listKey, options) {
-  return mountOrderedList(parent, { listKey, path, ctx, onChanged: changed, onInvalid: message => toast('error', '未完成', message), ...options })
+  const list = mountOrderedList(parent, { listKey, path, ctx, onChanged: changed, onInvalid: message => toast('error', '未完成', message), ...options })
+  list.card.setAttribute('data-layer-path', JSON.stringify(path))
+  return list
 }
 const modelOptions = () => catalog.models.map(m => ({ id: modelId(m), provider: m.providerID, badge: 'CLI', tone: 'info' }))
 const variantOptions = modelPath => () => {
@@ -379,7 +479,7 @@ function combo(parent, ctx, { id, label, path, allowClear = false, placeholder =
       if (!liveTyping && hadFocus) document.getElementById(id)?.focus?.()
     } catch (e) { toast('error', '未完成', e.message) }
   }
-  return mountCombobox(parent, {
+  const mounted = mountCombobox(parent, {
     id, label, value: base, allowClear, placeholder, options, describe, emptyText, popupTitle, doc: document,
     onApply: apply,
     onClear: detail => {
@@ -390,6 +490,8 @@ function combo(parent, ctx, { id, label, path, allowClear = false, placeholder =
     // The picker lists this field's own candidates (options), never a different catalog.
     onBrowse: origin => openPicker({ ...origin, options }),
   })
+  parent.lastChild.setAttribute('data-layer-path', JSON.stringify(path))
+  return mounted
 }
 function knownStrings(path) {
   const name = path[path.length - 1]
@@ -421,14 +523,14 @@ function setRoleEnabled(ctx, role, enabled, kind = 'agent') {
 }
 function enabledSwitch(ctx, name, doc, kind = 'agent') {
   const state = agentState(doc, name, kind)
-  return h(document, 'button', {
+  return h(document, 'div', { 'data-layer-path': JSON.stringify(['disabled_agents']) }, h(document, 'button', {
     id: 'agent-enabled-toggle', class: 'oc-check', type: 'button', role: 'switch',
     'aria-checked': String(!state.disabled), disabled: Boolean(state.error || state.reason),
     onclick: () => setRoleEnabled(ctx, name, state.disabled, kind),
   }, h(document, 'span', { class: 'oc-switch-track', 'aria-hidden': 'true' }),
   h(document, 'span', { class: 'oc-check-text' },
     h(document, 'span', { class: 'oc-check-label' }, kind === 'acp' ? '启用 ACP ' : '启用角色 ', h(document, 'code', { class: 'oc-badge', text: name })),
-    h(document, 'span', { class: 'oc-check-desc', text: state.error || state.reason || '仅修改草稿，保留原有配置。保存后待发布；发布并手动重载后生效，当前进程不受影响。' })))
+    h(document, 'span', { class: 'oc-check-desc', text: state.error || state.reason || '仅修改草稿，保留原有配置。保存后待发布；发布并手动重载后生效，当前进程不受影响。' }))))
 }
 function addMember(ctx, presetPath, raw, hint) {
   const key = raw.trim()
@@ -465,6 +567,7 @@ function renderPane() {
   if (entry.kind === 'agent') renderAgent(pane, ctx, entry.path[1], doc)
   else if (entry.kind === 'acp') renderAcp(pane, ctx, entry.path[1], doc)
   else renderCouncil(pane, ctx, entry.path.length === 3 ? entry.path[2] : null, doc)
+  renderLayerMarks()
 }
 function renderAgent(pane, ctx, role, doc) {
   const cfg = objectValue(doc?.agents?.[role])
@@ -568,7 +671,7 @@ function renderCouncil(pane, ctx, presetKey, doc) {
   pane.append(settingsCard)
   if (!preset) { pane.append(banner(document, 'warning', '未找到花名册', `council.presets.${presetKey ?? ''} 不存在。`)); return }
   const members = Object.keys(preset)
-  const head = h(document, 'div', { class: 'oc-card' }, h(document, 'div', { class: 'oc-card-head' }, h(document, 'h2', { class: 'oc-card-title mono', id: 'role-title', tabIndex: -1, text: `council.presets.${presetKey}` }), badge(document, `${members.length} 名成员`)))
+   const head = h(document, 'div', { class: 'oc-card', 'data-layer-path': JSON.stringify(['council','presets',presetKey]) }, h(document, 'div', { class: 'oc-card-head' }, h(document, 'h2', { class: 'oc-card-title mono', id: 'role-title', tabIndex: -1, text: `council.presets.${presetKey}` }), badge(document, `${members.length} 名成员`)))
   const input = h(document, 'input', { class: 'oc-input mono', type: 'text', placeholder: '输入新议会成员键名 (如 claude-opus-5-5)', 'aria-label': '新议会成员键名', autocomplete: 'off', spellcheck: 'false' })
   const hint = h(document, 'div', { class: 'oc-field-hint', role: 'status' })
   input.addEventListener('keydown', event => { if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); addMember(ctx, ['council', 'presets', presetKey], input.value, hint) } })
@@ -797,7 +900,7 @@ function blockers() {
   return [...new Set(list)]
 }
 function canGenerate() {
-  return Boolean(queue) && !busy() && !fieldDrafts.size && !queue.dirty() && queue.state.phase === 'saved' && Boolean(snapshot?.writeTarget)
+  return Boolean(queue) && queue.state.layers?.mode !== 'legacy-unresolved' && !busy() && !fieldDrafts.size && !queue.dirty() && queue.state.phase === 'saved' && Boolean(snapshot?.writeTarget)
 }
 // Behavior changes are included in changes by the service; prompt resources are separate.
 // Missing/unknown resource facts must never stand in for an empty publication.
@@ -873,6 +976,7 @@ function renderSettings() {
   renderTargetAndSwitches()
   renderPreviewAll()
   renderPendingDrafts()
+  renderLayerMarks()
 }
 function renderPreviewAll() {
   const stateBadge = $('preview-state-badge')
@@ -1081,6 +1185,15 @@ async function refreshAfterPublication() {
     renderSettings()
     return
   }
+  if (queue.state.layers && !queue.dirty() && !fieldDrafts.size) {
+    const before = memory().text, revision = queue.state.revision
+    try {
+      const next = await call('GET','/workbench')
+      if (!queue.dirty() && !fieldDrafts.size && queue.state.phase === 'saved' && memory().text === before && queue.state.revision === revision) {
+        queue.acceptLatest(next); snapshot=next; renderAll()
+      }
+    } catch (e) { publicationRefresh='failed'; error(e); renderSettings(); return }
+  }
   await openPreview()
 }
 // ---- publication recovery (one durable handle per operation; see recovery.js) ----
@@ -1224,12 +1337,12 @@ async function publish() {
   renderPreviewState()
   if (publicationRefreshPending) await refreshAfterPublication()
 }
-async function confirmReplace(route, title) {
+async function confirmReplace(route, title, extra = {}) {
   if (!queue) return
   if (busy() || ['failed', 'conflict'].includes(queue.state.phase)) { toast('warning', '当前无法替换草稿', '请先处理保存失败或冲突，并等待进行中的操作结束。'); return }
   actionBusy = true
   renderStatus()
-  try { await queue.replace(body => call('POST', route, body), () => call('GET', '/workbench')) } catch (e) { toast('error', title, e.message) }
+  try { await queue.replace(body => call('POST', route, { ...body, ...extra }), () => call('GET', '/workbench')) } catch (e) { toast('error', title, e.message) }
   finally { actionBusy = false }
   if (queue.state.phase === 'saved') {
     invalidateUndo(route.endsWith('import-native') ? '导入原生配置已更新草稿结构，先前的列表撤销记录已失效。' : '已重置为默认工作台草稿，先前的列表撤销记录已失效。')
@@ -1359,6 +1472,13 @@ function switchTab(next, focus = false) {
   if (focus) $(`tab-${tab}`).focus?.()
 }
 function bind() {
+  $('layer-all').addEventListener('click',()=>{ pendingOnly=false; renderLayerOverview(); renderLayerMarks() })
+  $('layer-pending').addEventListener('click',()=>{ pendingOnly=true; renderLayerOverview(); renderLayerMarks() })
+  $('layer-summary').addEventListener('click',()=>{ switchTab('settings'); $('layer-publish-summary').scrollIntoView?.() })
+  for (const choice of ['saved','global']) $(`layer-adopt-${choice}`).addEventListener('click',()=> {
+    if (fieldDrafts.size) { toast('warning','存在未完成输入','请先完成或取消字段输入后再选择。'); return }
+    showData(choice === 'saved' ? '采用已保存草稿' : '继承全局配置', choice === 'saved' ? '将当前已保存草稿相对全局配置的差异作为修改；原始草稿保留备份。' : '将使用全局配置与默认补齐项替换草稿；原始草稿保留备份。', { confirmLabel:'采用', onConfirm:()=>confirmReplace('/workbench/adopt-layers','已采用配置',{choice}) })
+  })
   for (const id of ['picker', 'raw-modal', 'diag-modal', 'data-dialog', 'import-dialog', 'add-agent-modal']) {
     $(id).addEventListener('close', () => {
       const target = $(id).returnFocus

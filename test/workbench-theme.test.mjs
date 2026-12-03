@@ -89,7 +89,10 @@ test("shipped oc-* panel reads host tokens only and declares theme switch plus m
   //    rgb() literal is the switch-knob shadow copied verbatim from the accepted prototype.
   const components = css.slice(css.indexOf("html[data-oc-theme=\"dark\"]"))
   const componentRules = components.slice(components.indexOf("\n}") + 2)
-  assert.doesNotMatch(componentRules, /#[0-9a-f]{3,8}\b/i, "no hex palette colors in component rules")
+  // Inspect declaration bodies, not selectors such as #add-agent-form (where #add
+  // is an ID prefix, not a palette literal). Every declaration stays under the check.
+  const componentDeclarations = componentRules.replace(/[^{}]+\{/g, '{')
+  assert.doesNotMatch(componentDeclarations, /#[0-9a-f]{3,8}\b/i, "no hex palette colors in component rules")
   const literals = [...componentRules.matchAll(/rgba?\([^)]*\)/g)].map(m => norm(m[0]))
   assert.deepEqual([...new Set(literals)], ["rgba(0,0,0,0.25)"], "only the prototype switch-knob shadow keeps a literal rgb()")
 
@@ -123,7 +126,8 @@ test("shipped oc-* panel reads host tokens only and declares theme switch plus m
     'id="ctx-dir-input"', 'class="oc-input"', 'id="toggle-allow-writes"', 'class="oc-check"', 'role="switch"',
     'id="publish-exec-btn"', 'oc-btn-primary', '<dialog id="picker"', '<dialog id="data-dialog"', 'class="oc-modal"',
   ]) assert.ok(html.includes(fragment), `index.html contains ${fragment}`)
-  assert.equal((html.match(/<dialog /g) || []).length, 5, "five native dialogs carry the prototype modals")
+  assert.equal((html.match(/<dialog /g) || []).length, 6, "five workbench dialogs plus the add-agent dialog")
+  assert.ok(html.includes('<dialog id="add-agent-modal"'), 'the sixth dialog is the existing add-agent form')
 })
 
 // Opt-in only: existing local Playwright, no installation or managed host. Computed values

@@ -4,8 +4,9 @@ import crypto from 'node:crypto';
 import { NativeFilesystem } from './native-filesystem.mjs';
 import { NativeError, hash, parse } from './native-primitives.mjs';
 import { loadPromptResources } from './prompt-resources.mjs';
-import { compilePreset, importNativeSource, isNativeAgentMap, nativeAgentNames, validateSourceText } from './native-preset.mjs';
+import { compilePreset, isNativeAgentMap, nativeAgentNames, validateSourceText } from './native-preset.mjs';
 import { readBehaviorSettings, updateBehaviorSettings } from '../service/behavior-settings.mjs';
+import { projectGlobal, mergeLayers, applyOverrides, effectiveText, validProvenance, validatedOverrides } from './native-layers.mjs';
 
 const fail = code => { throw new NativeError(code); };
 const id = value => typeof value === 'string' && /^[A-Za-z0-9_-]{8,128}$/.test(value);
@@ -22,7 +23,7 @@ const effectsValid = value => exact(value, BEHAVIOR_KEYS) && Object.values(value
 // Publication is gated by machine checks the service runs itself. The client
 // shows their results read-only and never echoes an attestation back, so a
 // preview record from another authorization format is refused before the WAL.
-const PREVIEW_FORMAT = 8;
+const PREVIEW_FORMAT = 9;
 const CHECKS = ['sourceValidated', 'candidateCompiled', 'targetBound', 'promptAssetsChecked', 'behaviorReadable', 'recoveryClear', 'writeSwitch'];
 const CHECK_BLOCKER = { recoveryClear: 'RECOVERY_REQUIRED', writeSwitch: 'READ_ONLY' };
 const OPERATION_FILE = /^operation-[A-Za-z0-9_-]+\.json$/;
@@ -93,10 +94,27 @@ function effectivePrompts(config) {
 function diff(before, after, keys = []) {
   if (digest(before) === digest(after)) return [];
   const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
-  if (object(before) && object(after)) return [...new Set([...Object.keys(before), ...Object.keys(after)])]
+  if (object(before) && object(after) && keys.at(-1) !== 'permission') return [...new Set([...Object.keys(before), ...Object.keys(after)])]
     .flatMap(key => diff(before[key], after[key], [...keys, key]));
   return [{ keys, kind: before === undefined ? 'added' : after === undefined ? 'deleted' : 'changed',
     before: before ?? null, after: after ?? null }];
+}
+function publicChanges(changes, sourceText) {
+  const source = parse(sourceText);
+  const mask = (value, allowed) => {
+    if (value === null || value === undefined) return value;
+    if (allowed === undefined) return { redacted: true, hash: digest(value) };
+    if (typeof value === 'object' && !Array.isArray(value)) return Object.fromEntries(Object.entries(value)
+      .map(([key, child]) => [key, mask(child, allowed?.[key])]));
+    return value;
+  };
+  const allowed = { ...source, presets: { 'omo-coworkers': { agents: source.agents } }, preset: 'omo-coworkers',
+    '@metadata': Object.fromEntries(BEHAVIOR_KEYS.map(key => [key, true])) };
+  return changes.map(change => {
+    let value = allowed;
+    for (const key of change.keys) value = value?.[key];
+    return { ...change, before: mask(change.before, value), after: mask(change.after, value) };
+  });
 }
 
 // Private raw native drafts have one publication chain. Legacy drafts stay untouched.
@@ -119,7 +137,8 @@ export class NativeWorkbench {
       if (!this.disk.safe('metadata.json')) {
         if (this.disk.safe('native-draft.json')) fail('RECOVERY_REQUIRED');
         this.commit(this.defaultText, { format: 1, revision: 0, hash: hash(this.defaultText),
-          settings: projectSettings({ allowGlobalWrites: false, claudeGuardEnabled: false }), mutations: [], published: null }, null);
+          settings: projectSettings({ allowGlobalWrites: false, claudeGuardEnabled: false }), mutations: [], published: null,
+          provenance: { version: 1, nativeOverrides: [], behaviorOverrides: {}, invalid: false } }, null);
       }
       this.readState();
     }, true);
@@ -134,7 +153,8 @@ export class NativeWorkbench {
   load(name) { return this.read(name); }
   put(name, value) { this.disk.atomic(name, JSON.stringify(value)); }
   metadata(meta) {
-    if (!exact(meta, ['format', 'revision', 'hash', 'settings', 'mutations', 'published']) || meta.format !== 1 ||
+    if (!exact(meta, ['format', 'revision', 'hash', 'settings', 'mutations', 'published', ...(Object.hasOwn(meta ?? {}, 'provenance') ? ['provenance'] : [])]) || meta.format !== 1 ||
+      Object.hasOwn(meta, 'provenance') && !validProvenance(meta.provenance) ||
       !Number.isSafeInteger(meta.revision) || meta.revision < 0 || !/^[a-f0-9]{64}$/.test(meta.hash) ||
       !settingsValid(meta.settings) || !Array.isArray(meta.mutations) || meta.mutations.length > 4096 ||
       meta.mutations.some(m => !exact(m, ['id', 'hash', 'revision']) || !id(m.id) ||
@@ -208,46 +228,115 @@ export class NativeWorkbench {
     }
     return assets;
   }
+  layerState(meta, text, baseline = null) {
+    // Receipts resolve against the validated lower layer. A postcommit refresh
+    // could pair old editor memory with a new token and invent explicit intent
+    // on the next autosave; snapshot is the explicit refresh boundary.
+    const behavior = baseline?.behavior ?? readBehaviorSettings({ root: this.root });
+    let global = baseline?.layers.global.config ?? {}, available = baseline?.layers.global.available ?? true,
+      target = baseline?.target ?? null, blocker = baseline?.blocker ?? null;
+    if (!baseline) try {
+      target = this.target(); global = projectGlobal(target.text, parse(this.defaultText));
+      if (behavior.source === 'blocked') fail('UNSAFE_PATH');
+    } catch (error) { available = false; blocker = error.code ?? 'GLOBAL_UNAVAILABLE'; }
+    const lower = baseline?.lower ?? mergeLayers(parse(this.defaultText), global);
+    const provenance = meta.provenance ?? (meta.revision === 0 ? { version: 1, nativeOverrides: [], behaviorOverrides: {}, invalid: false } : null);
+    const revision = baseline?.layers.revision ?? digest({ targetId: target?.targetId, targetHash: target ? hash(target.text) : null,
+      defaultsHash: hash(this.defaultText), behaviorRevision: behavior.revision, behavior: effects(behavior), behaviorSource: behavior.source, available });
+    const settings = { allowGlobalWrites: meta.settings.allowGlobalWrites, ...effects(behavior), ...(provenance?.behaviorOverrides ?? {}) };
+    const resolved = provenance ? applyOverrides(lower, provenance.nativeOverrides) : null;
+    return { text: provenance && !provenance.invalid ? effectiveText(text, resolved) : text, settings: provenance ? settings : projectSettings(meta.settings),
+      provenance, lower, blocker, target, behavior, layers: { version: 1, mode: provenance ? 'layered' : 'legacy-unresolved', revision,
+        global: { available, config: global, behavior: effects(behavior) },
+        draft: { nativeOverrides: clone(provenance?.nativeOverrides ?? []), behaviorOverrides: clone(provenance?.behaviorOverrides ?? {}) },
+        lowerText: JSON.stringify(lower, null, 2) + '\n' } };
+  }
+  assertLayerToken(body, state) {
+    if (body.layerRevision !== state.layers.revision) fail('LAYER_REVISION_STALE');
+    if (!state.layers.global.available) fail('GLOBAL_UNAVAILABLE');
+  }
   snapshot() {
     return this.disk.withLock(() => {
       const { meta, text } = this.readState();
+      const layered = this.layerState(meta, text);
       let target = null, blockers = [], targetAgentNames = null;
       try {
         const t = this.target(); target = { path: t.path, targetId: t.targetId };
         try { targetAgentNames = nativeAgentNames(t.text); } catch { /* Metadata failure preserves target capabilities. */ }
       } catch { blockers = ['UNSAFE_OR_UNAVAILABLE_TARGET']; }
-      return { ok: true, apiVersion: 5, revision: meta.revision, draft: { text, hash: meta.hash }, settings: projectSettings(meta.settings),
+      if (!layered.layers.global.available) blockers.push(layered.blocker);
+      return { ok: true, apiVersion: 5, revision: meta.revision, draft: { text: layered.text, hash: hash(layered.text) }, settings: layered.settings, layers: layered.layers,
         defaults: { text: this.defaultText, hash: hash(this.defaultText) }, legacyAvailable: this.legacyAvailable,
         published: clone(meta.published), writeTarget: target, blockers, targetAgentNames,
         capabilities: { publish: Boolean(target), hotApply: false, nativeImport: true, restore: false } };
     }, true);
   }
   saveLocked(body, requestHash = digest(body)) {
-    if (!exact(body, ['expectedRevision', 'mutationId', 'text', 'settings']) || !Number.isSafeInteger(body.expectedRevision) ||
+    if (!exact(body, ['expectedRevision', 'mutationId', 'text', 'settings', ...(Object.hasOwn(body ?? {}, 'layerRevision') ? ['layerRevision'] : [])]) || !Number.isSafeInteger(body.expectedRevision) ||
       !id(body.mutationId) || !settingsValid(body.settings)) fail('INVALID_REQUEST');
     if (Buffer.byteLength(JSON.stringify(body)) > 63000) fail('TOO_LARGE');
     privateText(body.text);
-    const { meta } = this.readState(), prior = meta.mutations.find(m => m.id === body.mutationId);
+    const { meta, text: storedText } = this.readState(), prior = meta.mutations.find(m => m.id === body.mutationId);
     if (prior) { if (prior.hash !== requestHash) fail('MUTATION_MISMATCH'); return { ok: true, revision: prior.revision, replayed: true }; }
     if (body.expectedRevision !== meta.revision) fail('STALE_REVISION');
     if (meta.mutations.length >= 4096) fail('CAPACITY');
-    const next = { ...meta, revision: meta.revision + 1, hash: hash(body.text), settings: projectSettings({ ...meta.settings, ...body.settings }),
+    const layered = this.layerState(meta, storedText);
+    let provenance = layered.provenance;
+    let savedText = body.text, savedSettings = projectSettings({ ...meta.settings, ...body.settings });
+    if (provenance) {
+      if (body.layerRevision !== layered.layers.revision) fail('LAYER_REVISION_STALE');
+      provenance = clone(provenance);
+      if (!layered.layers.global.available) {
+        // Closing the private write gate must remain possible even when native
+        // resolution fails. Do not infer edits against the fallback defaults or
+        // accept unrelated source/behavior changes while the lower layer is unknown.
+        if (body.settings.allowGlobalWrites !== false || ![storedText, layered.text].includes(body.text) ||
+          BEHAVIOR_KEYS.some(key => body.settings[key] !== undefined && body.settings[key] !== layered.settings[key])) fail('GLOBAL_UNAVAILABLE');
+        savedText = storedText;
+        savedSettings = { ...projectSettings(meta.settings), allowGlobalWrites: false };
+      } else {
+        try { provenance.nativeOverrides = validatedOverrides(layered.lower, body.text); provenance.invalid = false; }
+        catch { provenance.invalid = true; }
+        const requestedSettings = { ...layered.settings, ...body.settings };
+        provenance.behaviorOverrides = Object.fromEntries(BEHAVIOR_KEYS.filter(key =>
+          requestedSettings[key] !== layered.layers.global.behavior[key]).map(key => [key, requestedSettings[key]]));
+      }
+    }
+    const next = { ...meta, revision: meta.revision + 1, hash: hash(savedText), settings: savedSettings,
+      ...(provenance ? { provenance } : {}),
       mutations: [...meta.mutations, { id: body.mutationId, hash: requestHash, revision: meta.revision + 1 }] };
-    this.commit(body.text, next, meta.hash);
-    return { ok: true, revision: next.revision, draft: { text: body.text, hash: next.hash }, settings: clone(next.settings) };
+    this.commit(savedText, next, meta.hash);
+    const saved = this.layerState(next, savedText, layered);
+    return { ok: true, revision: next.revision, draft: { text: saved.text, hash: hash(saved.text) }, settings: saved.settings, layers: saved.layers };
   }
   save(body) { return this.disk.withLock(() => this.saveLocked(body), true); }
   replace(body, kind) {
-    if (!exact(body, ['expectedRevision', 'mutationId', 'confirm']) || body.confirm !== true || !id(body.mutationId)) fail('INVALID_REQUEST');
+    if (!exact(body, ['expectedRevision', 'mutationId', 'confirm', ...(Object.hasOwn(body ?? {}, 'layerRevision') ? ['layerRevision'] : []),
+      ...(kind === 'adopt' ? ['choice'] : [])]) || body.confirm !== true || !id(body.mutationId) || kind === 'adopt' && !['saved', 'global'].includes(body.choice)) fail('INVALID_REQUEST');
     return this.disk.withLock(() => {
-      const { meta } = this.readState(), requestHash = digest({ kind, ...body }), prior = meta.mutations.find(m => m.id === body.mutationId);
+      const { meta, text } = this.readState(), requestHash = digest({ kind, ...body }), prior = meta.mutations.find(m => m.id === body.mutationId);
       if (prior) { if (prior.hash !== requestHash) fail('MUTATION_MISMATCH'); return { ok: true, revision: prior.revision, replayed: true }; }
-      return this.saveLocked({ expectedRevision: body.expectedRevision, mutationId: body.mutationId,
-        text: kind === 'defaults' ? this.defaultText : importNativeSource(this.target().text), settings: meta.settings }, requestHash);
+      if (body.expectedRevision !== meta.revision) fail('STALE_REVISION');
+      const state = this.layerState(meta, text); this.assertLayerToken(body, state);
+      if (kind === 'adopt' && state.provenance) fail('INVALID_REQUEST');
+      const replacement = kind === 'defaults' ? this.defaultText : kind === 'adopt' && body.choice === 'saved' ? text : state.layers.lowerText;
+      const nativeOverrides = validatedOverrides(state.lower, replacement);
+      if (!state.provenance && !this.disk.safe('legacy-draft-backup.jsonc')) this.disk.atomic('legacy-draft-backup.jsonc', text);
+      if (meta.mutations.length >= 4096) fail('CAPACITY');
+      const settings = kind === 'adopt' ? body.choice === 'saved' ? projectSettings(meta.settings) :
+        { allowGlobalWrites: meta.settings.allowGlobalWrites, ...state.layers.global.behavior } : state.settings;
+      const provenance = { version: 1, nativeOverrides, invalid: false, behaviorOverrides: Object.fromEntries(BEHAVIOR_KEYS
+        .filter(key => settings[key] !== state.layers.global.behavior[key]).map(key => [key, settings[key]])) };
+      const next = { ...meta, provenance, settings, revision: meta.revision + 1, hash: hash(replacement),
+        mutations: [...meta.mutations, { id: body.mutationId, hash: requestHash, revision: meta.revision + 1 }] };
+      this.commit(replacement, next, meta.hash);
+      const saved = this.layerState(next, replacement, state);
+      return { ok: true, revision: next.revision, draft: { text: saved.text, hash: hash(saved.text) }, settings: saved.settings, layers: saved.layers };
     }, true);
   }
   importNative(body) { return this.replace(body, 'native'); }
   resetDefaults(body) { return this.replace(body, 'defaults'); }
+  adoptLayers(body) { return this.replace(body, 'adopt'); }
   // Caller holds the state lock; operation records are written under it too.
   unresolvedOperations() {
     return fs.readdirSync(this.directory).filter(name => OPERATION_FILE.test(name))
@@ -256,12 +345,16 @@ export class NativeWorkbench {
   preview(body) {
     if (!exact(body, ['revision', 'mode']) || body.mode !== 'publish') fail('INVALID_REQUEST');
     return this.disk.withLock(() => {
-      const { meta, text } = this.readState(); if (meta.revision !== body.revision) fail('STALE_REVISION');
+      const { meta, text: rawText } = this.readState(); if (meta.revision !== body.revision) fail('STALE_REVISION');
+      const layered = this.layerState(meta, rawText);
+      if (!layered.provenance) fail('LEGACY_LAYERS_UNRESOLVED');
+      if (!layered.layers.global.available) fail(layered.blocker === 'LEGACY_RECOVERY_REQUIRED' ? layered.blocker : 'GLOBAL_UNAVAILABLE');
+      const text = layered.text;
       // Project legacy private settings without rewriting their stored metadata.
-      meta.settings = projectSettings(meta.settings);
-      const target = this.target(), behavior = readBehaviorSettings({ root: this.root });
+      meta.settings = layered.settings;
+      const { target, behavior } = layered;
       if (behavior.source === 'blocked') fail('UNSAFE_PATH');
-      const candidate = compilePreset(text, target.text);
+      const candidate = compilePreset(text, target.text, { layered: true });
       const changes = [...diff(candidate.before, candidate.config), ...guardChanges(meta.settings, behavior)], assets = this.assets(candidate.text);
       const results = checks(meta.settings, this.unresolvedOperations());
       const p = { format: PREVIEW_FORMAT, previewId: crypto.randomUUID(), revision: meta.revision, text, sourceHash: hash(text),
@@ -269,9 +362,10 @@ export class NativeWorkbench {
         assets, settings: meta.settings, requiredConfirmations: [], checks: results, warnings: warnings(meta.settings, behavior),
         target: { path: target.path, relative: target.relative, targetId: target.targetId, rootId: target.rootId, snapshot: target.snapshot },
         beforeHash: hash(target.text), behaviorRevision: behavior.revision, expiresAt: this.now() + 86400000 };
+      if (this.layerState(meta, rawText).layers.revision !== layered.layers.revision) fail('LAYER_REVISION_STALE');
       this.put('preview.json', p);
       const { text: source, target: bound, beforeHash, behaviorRevision, settings, format, ...visible } = p;
-      return { ok: true, mode: 'publish', ...visible, changes, writeTarget: { path: bound.path, targetId: bound.targetId },
+      return { ok: true, mode: 'publish', ...visible, changes: publicChanges(changes, text), writeTarget: { path: bound.path, targetId: bound.targetId },
         blockers: [...new Set(results.filter(item => item.status === 'failed').map(item => CHECK_BLOCKER[item.code]))] };
     }, true);
   }
@@ -309,7 +403,7 @@ export class NativeWorkbench {
         if (behavior.source === 'blocked') fail('UNSAFE_PATH');
         if (target.targetId !== p.target.targetId || target.path !== p.target.path || digest(target.snapshot) !== digest(p.target.snapshot) || hash(target.text) !== p.beforeHash ||
           behavior.revision !== p.behaviorRevision) fail('CONFLICT');
-        const candidate = compilePreset(p.text, target.text);
+        const candidate = compilePreset(p.text, target.text, { layered: true });
         const assets = this.assets(candidate.text), changes = [...diff(candidate.before, candidate.config), ...guardChanges(p.settings, behavior)];
         // The same machine checks run again under the target lock, right before the WAL.
         const results = checks(p.settings, this.unresolvedOperations());

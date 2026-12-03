@@ -19,7 +19,7 @@ export function createService({ token, root, dataDir = process.env.OPENCHAMBER_S
   const retired = new Set(['GET /templates', 'POST /reveal', 'POST /preview', 'POST /template-preview', 'POST /user-templates', 'DELETE /user-templates',
     'GET /snapshot', 'GET /status', 'POST /intent-preview', 'PATCH /config', 'POST /undo-preview', 'POST /migration-preview', 'POST /recover', 'PATCH /settings']);
   const routes = new Set(['GET /models', 'GET /health', 'GET /contributions', 'GET /workbench', 'PATCH /workbench/draft',
-    'POST /workbench/preview', 'POST /workbench/operations', 'POST /workbench/context', 'POST /workbench/import-native', 'POST /workbench/reset-defaults']);
+    'POST /workbench/preview', 'POST /workbench/operations', 'POST /workbench/context', 'POST /workbench/import-native', 'POST /workbench/reset-defaults', 'POST /workbench/adopt-layers']);
   const server = http.createServer(async (req, res) => {
     const supplied = Buffer.from(req.headers.authorization ?? '');
     if (supplied.length !== expected.length || !crypto.timingSafeEqual(supplied, expected)) {
@@ -59,6 +59,7 @@ export function createService({ token, root, dataDir = process.env.OPENCHAMBER_S
         case 'POST /workbench/operations': operationBody = body; result = workbench.operation(body); break;
         case 'POST /workbench/import-native': result = workbench.importNative(body); break;
         case 'POST /workbench/reset-defaults': result = workbench.resetDefaults(body); break;
+        case 'POST /workbench/adopt-layers': result = workbench.adoptLayers(body); break;
         case 'GET /workbench/operations/:id': result = workbench.status(req.url.split('/').at(-1)); break;
         case 'POST /workbench/context':
           if (!body || Array.isArray(body) || Object.keys(body).length !== 1 ||
@@ -71,6 +72,7 @@ export function createService({ token, root, dataDir = process.env.OPENCHAMBER_S
     } catch (err) {
       const known = new Set(['MIGRATION_REQUIRED', 'LEGACY_RECOVERY_REQUIRED', 'INVALID_REQUEST', 'TOO_LARGE', 'CONFIRMATION_REQUIRED', 'PROTECTED_FIELD', 'INVALID_VALUE', 'REVEAL_REQUIRED', 'INVALID_RESOURCE', 'STALE_REVISION', 'STALE_PREVIEW', 'CONFLICT', 'CAPACITY', 'LOCKED', 'BUSY', 'UNSAFE_PATH', 'RECOVERY_REQUIRED', 'NO_CHANGES', 'INVALID_JSONC', 'AMBIGUOUS_KEYS', 'UNKNOWN_TEMPLATE', 'INVALID_CONFIG', 'INVALID_PARAMETERS', 'PAYLOAD_CHANGED']);
       for (const code of ['READ_ONLY', 'INLINE_CONFIRMATION_REQUIRED', 'MISSING_TRANSPORT']) known.add(code);
+      for (const code of ['LAYER_REVISION_STALE', 'GLOBAL_UNAVAILABLE', 'LEGACY_LAYERS_UNRESOLVED']) known.add(code);
       for (const code of ['MUTATION_MISMATCH', 'OPERATION_MISMATCH', 'TARGET_UNVERIFIED', 'HOT_UNVERIFIED', 'NOT_FOUND', 'DRIFT', 'SHADOWED', 'COMPLEX_MODEL_SOURCE', 'PERSONAL_CONTENT_BLOCKED']) known.add(code);
        for (const code of ['INVALID_NATIVE_CONFIG', 'NATIVE_TEXT_TOO_LARGE', 'UNSUPPORTED_NATIVE_SCHEMA', 'SOURCE_PRESET_UNSUPPORTED', 'ROOT_AGENT_OVERRIDES', 'INVALID_NATIVE_TARGET', 'EMPTY_AGENT_PRESET', 'UNSUPPORTED_PRESET_IMPORT']) known.add(code);
       const code = known.has(err.code) ? err.code : 'IO_FAILURE';

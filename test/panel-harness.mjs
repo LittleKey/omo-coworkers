@@ -58,6 +58,13 @@ export class Element {
   replaceChildren(...nodes) { for (const child of this.children) child.parentNode = null; this.children = []; this.append(...nodes) }
   removeChild(node) { const index = this.children.indexOf(node); if (index >= 0) { this.children.splice(index, 1); node.parentNode = null } return node }
   remove() { if (this.parentNode) this.parentNode.removeChild(this) }
+  insertBefore(node, reference) {
+    if (node.parentNode) node.parentNode.removeChild(node)
+    const index = this.children.indexOf(reference)
+    if (index < 0) this.append(node)
+    else { node.parentNode = this; this.children.splice(index, 0, node) }
+    return node
+  }
   get lastChild() { return this.children.at(-1) ?? null }
   get firstChild() { return this.children[0] ?? null }
   get lastElementChild() { return this.children.filter(c => !c.textNode).at(-1) ?? null }
@@ -204,6 +211,10 @@ export async function harness(options = {}) {
       return null
     },
     querySelector() { return null },
+    querySelectorAll(selector) {
+      const attr = /^\[([^\]]+)\]$/.exec(selector)?.[1]
+      return attr ? [...new Set(this.roots.flatMap(descendants))].filter(node=>node.hasAttribute?.(attr)) : []
+    },
     addEventListener() {},
   }
   // Static markup is part of the document tree, exactly like parsed DOM nodes.

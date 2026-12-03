@@ -2,6 +2,7 @@ import { createRequire } from 'node:module';
 import { isDeepStrictEqual } from 'node:util';
 import { NativeError, parse } from './native-primitives.mjs';
 import { validateNativeText } from './native-input-validation.mjs';
+import { agentFields } from './native-layer-fields.mjs';
 
 const require = createRequire(import.meta.url);
 const jsonc = require('./vendor/jsonc-parser/main.js');
@@ -66,6 +67,12 @@ function orderedEqual(expected, actual) {
   return left.length === right.length && left.every(([key, value], i) =>
     key === right[i][0] && orderedEqual(value, right[i][1]));
 }
+function sameLayerValue(expected, actual, keys) {
+  if (keys.at(-1) === 'permission') return orderedEqual(expected, actual);
+  if (!object(expected)) return isDeepStrictEqual(expected, actual);
+  return object(actual) && Object.keys(expected).length === Object.keys(actual).length &&
+    Object.entries(expected).every(([key, value]) => Object.hasOwn(actual, key) && sameLayerValue(value, actual[key], [...keys, key]));
+}
 const unique = values => [...new Set(values ?? [])];
 function foldedSkills(agent) {
   const removed = new Set(agent.skills_remove ?? []), base = agent.skills.filter(token => !removed.has(token));
@@ -125,7 +132,7 @@ export function nativeAgentNames(text) {
   return unique(names.map(name => name.trim()).filter(Boolean));
 }
 
-export function compilePreset(sourceText, targetText) {
+export function compilePreset(sourceText, targetText, { layered = false } = {}) {
   const source = validateSourceText(sourceText), before = parse(targetText);
   // Native 3.0.8 uses an exclusive preset union. An empty agents wrapper also
   // parses as a flat custom agent named agents, so native rejects it as ambiguous.
@@ -139,13 +146,25 @@ export function compilePreset(sourceText, targetText) {
     // root agents) in compact JSON. modify/applyEdits change only owned spans.
     text = jsonc.applyEdits(text, jsonc.modify(text, keys, value, {}));
   };
-  set(['presets', MANAGED_PRESET], { agents: source.agents ?? {} });
+  const inherited = layered ? parse(importNativeSource(targetText)) : null;
+  const preserveExtras = (existing, entry) => ({ ...Object.fromEntries(Object.entries(existing ?? {})
+    .filter(([key]) => !agentFields.includes(key))), ...entry });
+  const managedAgents = layered ? Object.fromEntries([...new Set([...Object.keys(inherited.agents ?? {}), ...Object.keys(source.agents)])]
+    .map(name => [name, preserveExtras(inherited.agents?.[name], source.agents[name] ?? {})])) : source.agents;
+  set(['presets', MANAGED_PRESET], { agents: managedAgents });
   set(['preset'], MANAGED_PRESET);
   const overlay = (value, existing, keys) => {
     const roster = keys.length === 3 && keys[0] === 'council' && keys[1] === 'presets';
-    if (object(value) && object(existing) && !roster) {
+    const atomicPermission = keys.at(-1) === 'permission';
+    if (object(value) && object(existing) && !roster && !atomicPermission) {
       for (const [key, child] of Object.entries(value)) overlay(child, existing[key], [...keys, key]);
-    } else if (!isDeepStrictEqual(value, existing)) set(keys, value);
+    } else if (!sameLayerValue(value, existing, keys)) {
+      // A roster is atomic for membership, while an unprojected member option
+      // remains effective unless the private source explicitly replaces it.
+      const next = layered && roster && object(value) && object(existing) ? Object.fromEntries(Object.entries(value)
+        .map(([name, entry]) => [name, object(entry) && object(existing[name]) ? preserveExtras(existing[name], entry) : entry])) : value;
+      set(keys, next);
+    }
   };
   for (const [key, value] of Object.entries(source)) if (key !== 'agents') overlay(value, before[key], [key]);
   let candidate;
@@ -154,7 +173,7 @@ export function compilePreset(sourceText, targetText) {
     fail('INVALID_NATIVE_TARGET');
   }
   const intended = mergeNativeAgents({}, source.agents ?? {});
-  const effective = mergeNativeAgents(source.agents ?? {}, candidate.agents ?? {});
+  const effective = layered ? parse(importNativeSource(text)).agents : mergeNativeAgents(source.agents ?? {}, candidate.agents ?? {});
   // Permission rules are ordered, and skill directives change effective grants.
   // Ordinary field containment cannot prove either kind of authority compatible.
   if (Object.entries(intended).some(([name, agent]) => !compatibleAgent(agent, effective[name]))) fail('ROOT_AGENT_OVERRIDES');

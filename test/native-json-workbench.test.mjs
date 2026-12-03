@@ -9,7 +9,7 @@ import { hash, parse } from '../openchamber/native-config/native-primitives.mjs'
 import { createService } from '../openchamber/service/main.mjs';
 import { readBehaviorSettings } from '../openchamber/service/behavior-settings.mjs';
 
-const base = path.resolve('.opencode/work/native-json-backend/fixtures');
+const base = path.join(process.env.HOME, '.cache/omo-coworkers-tests/native-json-backend/fixtures');
 fs.mkdirSync(base, { recursive: true, mode: 0o700 });
 const dir = () => fs.mkdtempSync(path.join(base, 'native-'));
 const defaults = fs.readFileSync(new URL('../openchamber/native-config/defaults/oh-my-opencode-slim.json', import.meta.url), 'utf8');
@@ -22,7 +22,7 @@ function fixture(text = '{}') {
   return { root, directory, file, wb: new NativeWorkbench({ root, directory }) };
 }
 function save(wb, text = defaults, extra = {}) {
-  return wb.save({ expectedRevision: wb.snapshot().revision, mutationId: `mutation_${crypto.randomUUID()}`, text, settings, ...extra });
+  return wb.save({ expectedRevision: wb.snapshot().revision, layerRevision: wb.snapshot().layers.revision, mutationId: `mutation_${crypto.randomUUID()}`, text, settings, ...extra });
 }
 function preview(wb) {
   const p = wb.preview({ revision: wb.snapshot().revision, mode: 'publish' });
@@ -45,7 +45,7 @@ test('new namespace starts exact sole bundled native default and leaves legacy b
 test('save retains native text and unknown fields across restart; revisions and mutation replay are bound', () => {
   const { wb, root, directory, file } = fixture();
   const text = '// comment\n{"future_native_key":{"secret":"owned"}}\n';
-  const body = { expectedRevision: 0, mutationId: 'mutation_save', text, settings };
+  const body = { expectedRevision: 0, layerRevision: wb.snapshot().layers.revision, mutationId: 'mutation_save', text, settings };
   assert.equal(wb.save(body).revision, 1);
   const restarted = new NativeWorkbench({ root, directory });
   assert.equal(restarted.snapshot().draft.text, text);
@@ -57,12 +57,12 @@ test('save retains native text and unknown fields across restart; revisions and 
 
 test('explicit import/default reset affect private text only and replay does not reread source', () => {
   const { wb, file } = fixture('{"future_native_key":"external"}');
-  const body = { expectedRevision: 0, mutationId: 'mutation_import', confirm: true };
-   wb.importNative(body); assert.equal(parse(wb.snapshot().draft.text).future_native_key, 'external');
-   assert.deepEqual(Object.keys(parse(wb.snapshot().draft.text).agents), []);
+  const body = { expectedRevision: 0, layerRevision: wb.snapshot().layers.revision, mutationId: 'mutation_import', confirm: true };
+   wb.importNative(body); assert.equal(parse(wb.snapshot().draft.text).future_native_key, undefined);
+   assert.deepEqual(Object.keys(parse(wb.snapshot().draft.text).agents), Object.keys(parse(defaults).agents));
   fs.writeFileSync(file, '{}');
   assert.equal(wb.importNative(body).replayed, true);
-  wb.resetDefaults({ expectedRevision: 1, mutationId: 'mutation_reset', confirm: true });
+  wb.resetDefaults({ expectedRevision: 1, layerRevision: wb.snapshot().layers.revision, mutationId: 'mutation_reset', confirm: true });
   assert.equal(wb.snapshot().draft.text, defaults); assert.equal(fs.readFileSync(file, 'utf8'), '{}');
 });
 
@@ -112,7 +112,7 @@ test('real process exit recovers private pair and pending native publication wit
       const wb=new NativeWorkbench(${JSON.stringify({ root, directory })});
       const store=wb.${phase === 'private' ? 'disk' : 'native'}, atomic=store.atomic.bind(store);
       store.atomic=(name,...args)=>{${phase === 'private' ? "if(name==='metadata.json')process.exit(91); return atomic(name,...args);" : "const result=atomic(name,...args); if(name.endsWith('.jsonc'))process.exit(91); return result;"}};
-      ${phase === 'private' ? `wb.save(${JSON.stringify({ expectedRevision: 0, mutationId: 'mutation_crash', text, settings })});` : `wb.operation(${JSON.stringify(request)});`}`;
+      ${phase === 'private' ? `wb.save({...${JSON.stringify({ expectedRevision: 0, mutationId: 'mutation_crash', text, settings })},layerRevision:wb.snapshot().layers.revision});` : `wb.operation(${JSON.stringify(request)});`}`;
     const child = spawnSync(process.execPath, ['--input-type=module', '-e', script], { cwd: directory,
       env: { HOME: directory, TMPDIR: directory, XDG_CACHE_HOME: directory }, encoding: 'utf8', timeout: 10000 });
     assert.equal(child.status, 91, child.stderr);
@@ -260,7 +260,7 @@ test('reviewed bytes/effects/assets cannot change between persisted preview and 
 });
 
 test('v5 HTTP routes reject v4 save and hot/restore; authenticated text save/reset remain finite', async t => {
-  const { root, directory } = fixture(), token = 'private-token-12345678';
+  const { root, directory, wb } = fixture(), token = 'private-token-12345678';
   const server = createService({ root, dataDir: directory, token, catalog: { get: async () => ({}), dispose() {} } });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(() => new Promise(resolve => server.close(resolve)));
@@ -270,12 +270,12 @@ test('v5 HTTP routes reject v4 save and hot/restore; authenticated text save/res
   assert.equal((await call('/workbench/draft', { expectedRevision: 0, mutationId: 'mutation_old', draft: {} }, 'PATCH')).status, 400);
   assert.equal((await call('/workbench/operations/operation_old/restore', {})).status, 410);
   assert.equal((await call('/workbench/preview', { revision: 0, mode: 'hot' })).status, 400);
-  const response = await call('/workbench/draft', { expectedRevision: 0, mutationId: 'mutation_http', text: '{}', settings }, 'PATCH');
+  const response = await call('/workbench/draft', { expectedRevision: 0, layerRevision: wb.snapshot().layers.revision, mutationId: 'mutation_http', text: '{}', settings }, 'PATCH');
   assert.equal(response.status, 200);
-  assert.equal((await call('/workbench/reset-defaults', { expectedRevision: 1, mutationId: 'mutation_reset', confirm: true })).status, 200);
+  assert.equal((await call('/workbench/reset-defaults', { expectedRevision: 1, layerRevision: wb.snapshot().layers.revision, mutationId: 'mutation_reset', confirm: true })).status, 200);
 });
 
-test('R1 switched-away inherited prompts stay opaque; compiled root/full/append prompt protection remains', () => {
+test('R1 inherited selected prompts are protected until explicit source omission; compiled root/full/append protection remains', () => {
   const { wb } = fixture();
   const full = wb.promptResources.prompts.find(source => source.path.endsWith('/document-writer.md')).text;
   const append = wb.promptResources.prompts.find(source => source.path.endsWith('/oracle_append.md')).text;
@@ -284,10 +284,11 @@ test('R1 switched-away inherited prompts stay opaque; compiled root/full/append 
     const config = { preset: 'child.literal', presets: { 'parent.literal': nested ? { agents: entries } : entries,
       'child.literal': { extends: 'parent.literal', agents: { fixer: { inheritModelFrom: 'orchestrator' } } },
       unused: { extends: 'missing-unselected', 'document-writer': { prompt: 'opaque' } } } };
-    // Those retained global presets become unselected; their inherited prompt
-    // must not be mistaken for the newly selected owned preset's effective body.
-    const oldSelected = fixture(JSON.stringify(config)); save(oldSelected.wb, minimal);
-    assert.ok(preview(oldSelected.wb).p.assets.length);
+    // An unchanged inherited prompt remains protected. Explicitly removing this
+    // supported field from the final source removes it from the managed preset.
+    const oldSelected = fixture(JSON.stringify(config)); save(oldSelected.wb, oldSelected.wb.snapshot().draft.text);
+    rejects(() => preview(oldSelected.wb), 'PERSONAL_CONTENT_BLOCKED');
+    save(oldSelected.wb, minimal); assert.ok(preview(oldSelected.wb).p.assets.length);
     config.agents = { 'document-writer': { prompt: 'personal root body' } };
     const rootCustom = fixture(JSON.stringify(config)); save(rootCustom.wb, minimal);
     rejects(() => preview(rootCustom.wb), 'PERSONAL_CONTENT_BLOCKED');
@@ -355,7 +356,7 @@ test('R5 explicit import resolves flat custom agent named extends into editable 
   const { wb, file } = fixture();
   const text = '// custom agent, not inheritance\n{\n  "preset": "p",\n  "presets": {"p": {"extends": {"model": "provider/model"}}}\n}\n';
   fs.writeFileSync(file, text);
-  wb.importNative({ expectedRevision: 0, mutationId: 'mutation_import_extends', confirm: true });
+  wb.importNative({ expectedRevision: 0, layerRevision: wb.snapshot().layers.revision, mutationId: 'mutation_import_extends', confirm: true });
   const imported = wb.snapshot().draft.text;
   assert.equal(parse(imported).agents.extends.model, 'provider/model');
   assert.equal(Object.hasOwn(parse(imported), 'presets'), false);
