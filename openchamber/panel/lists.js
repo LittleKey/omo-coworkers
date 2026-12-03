@@ -4,7 +4,7 @@
 // Absent key, explicit [] and literal values stay distinct; nothing is trimmed or rewritten.
 import { h, badge, button, isComposing } from './dom.js'
 import { parseNative } from './model.js'
-import { fieldValue, editField } from './fields.js'
+import { sourceFieldValue, editField } from './fields.js'
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
 export const literal = item => typeof item === 'string' ? item : JSON.stringify(item)
@@ -21,9 +21,10 @@ export function mountOrderedList(container, {
   const baseValue = currentValue()
   const known = typeof ctx.known === 'function' ? ctx.known(path) : []
 
-  function currentValue() { return fieldValue(parseNative(ctx.text), path) }
+  function currentValue() { return ctx.displayValue ? ctx.displayValue(path) : sourceFieldValue(parseNative(ctx.text), path) }
 
   function guard() {
+    if (ctx.canWrite && !ctx.canWrite(path)) return false
     if (ctx.isCurrent && !ctx.isCurrent()) { onInvalid?.('列表已改变或控件已过期；请重新打开后操作'); return false }
     if (same(currentValue(), baseValue)) return true
     onInvalid?.('列表已改变或控件已过期；请重新打开后操作')
@@ -41,6 +42,7 @@ export function mountOrderedList(container, {
     return true
   }
   function commit(next) {
+    if (ctx.canWrite && !ctx.canWrite(path)) return false
     try {
       return ctx.commit(next === REMOVE ? editField(ctx.text, path, undefined, { remove: true }) : editField(ctx.text, path, next)) !== false
     } catch (error) { onInvalid?.(error.message); return false }

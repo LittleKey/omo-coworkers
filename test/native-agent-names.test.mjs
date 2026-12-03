@@ -102,10 +102,11 @@ test('GET workbench refreshes JSONC-preferred names and effective global without
   assert.deepEqual(after.targetAgentNames, ['Second', 'Third']);
   for (const key of ['revision', 'settings', 'writeTarget', 'capabilities', 'blockers']) assert.deepEqual(after[key], before[key]);
   const beforeDoc = JSON.parse(before.draft.text), afterDoc = JSON.parse(after.draft.text);
-  assert.deepEqual(beforeDoc.agents.First, {});
+  assert.deepEqual(before.layers.effective.config.agents.First, {});
   assert.equal(Object.hasOwn(afterDoc.agents, 'First'), false);
   assert.equal(Object.hasOwn(afterDoc.agents, 'Ignored'), false);
-  assert.deepEqual(afterDoc.agents.Second, {});
+  assert.deepEqual(after.layers.effective.config.agents.Second, {});
+  assert.equal(Object.hasOwn(afterDoc.agents, 'Second'), false);
   assert.equal(afterDoc.acpAgents.Third.command, 'fixture');
   assert.deepEqual(afterDoc.agents.oracle, beforeDoc.agents.oracle);
   assert.notEqual(after.draft.text, before.draft.text);

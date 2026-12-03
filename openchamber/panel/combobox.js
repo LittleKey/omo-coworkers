@@ -30,7 +30,9 @@ export function mountCombobox(container, {
     'aria-labelledby': `${id}-label`, 'aria-disabled': disabled ? 'true' : 'false',
   })
   input.value = current ?? ''
+  input.disabled = disabled
   const toggle = h(doc, 'button', { class: 'oc-combo-toggle', type: 'button', 'aria-label': `${label} 建议列表` }, '▾')
+  toggle.disabled = disabled
   const clearBtn = allowClear
     ? h(doc, 'button', { class: 'oc-btn oc-btn-xs oc-btn-ghost', type: 'button', title: '从 JSONC 中移除此字段（保持未设置状态）' }, '清除键')
     : null
@@ -47,7 +49,7 @@ export function mountCombobox(container, {
     status.textContent = info.text || ''
     setTone(status, info.tone || '')
     if (info.long) { long.textContent = info.long; long.hidden = false } else long.hidden = true
-    if (clearBtn) clearBtn.disabled = current === undefined
+    if (clearBtn) clearBtn.disabled = disabled || current === undefined
   }
 
   function renderOptions() {

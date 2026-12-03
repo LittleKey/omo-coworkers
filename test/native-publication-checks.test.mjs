@@ -35,7 +35,7 @@ const refused = (wb, request, code) => assert.throws(() => wb.operation(request)
 test('preview reports the checks the service executed and reminders it cannot verify; it issues no attestation list', () => {
   const { wb, file } = fixture(); save(wb);
   const { p } = preview(wb), stored = wb.read('preview.json');
-  assert.equal(stored.format, 9);
+  assert.equal(stored.format, 10);
   assert.deepEqual(Object.keys(stored).sort(), ['format', 'previewId', 'revision', 'text', 'sourceHash', 'candidateHash', 'diffDigest',
     'assets', 'settings', 'requiredConfirmations', 'checks', 'warnings', 'target', 'beforeHash', 'behaviorRevision', 'expiresAt'].sort());
   assert.deepEqual(p.requiredConfirmations, []);

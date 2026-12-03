@@ -4,9 +4,9 @@ import crypto from 'node:crypto';
 import { NativeFilesystem } from './native-filesystem.mjs';
 import { NativeError, hash, parse } from './native-primitives.mjs';
 import { loadPromptResources } from './prompt-resources.mjs';
-import { compilePreset, isNativeAgentMap, nativeAgentNames, validateSourceText } from './native-preset.mjs';
+import { compilePreset, isNativeAgentMap, nativeAgentNames, validateSourceText, mergePresetRootAgents } from './native-preset.mjs';
 import { readBehaviorSettings, updateBehaviorSettings } from '../service/behavior-settings.mjs';
-import { projectGlobal, mergeLayers, applyOverrides, effectiveText, validProvenance, validatedOverrides } from './native-layers.mjs';
+import { projectGlobal, projectPresetBase, rootOverlay, mergeLayers, applyOverrides, effectiveText, validProvenance, validatedOverrides } from './native-layers.mjs';
 
 const fail = code => { throw new NativeError(code); };
 const id = value => typeof value === 'string' && /^[A-Za-z0-9_-]{8,128}$/.test(value);
@@ -23,7 +23,7 @@ const effectsValid = value => exact(value, BEHAVIOR_KEYS) && Object.values(value
 // Publication is gated by machine checks the service runs itself. The client
 // shows their results read-only and never echoes an attestation back, so a
 // preview record from another authorization format is refused before the WAL.
-const PREVIEW_FORMAT = 9;
+const PREVIEW_FORMAT = 10;
 const CHECKS = ['sourceValidated', 'candidateCompiled', 'targetBound', 'promptAssetsChecked', 'behaviorReadable', 'recoveryClear', 'writeSwitch'];
 const CHECK_BLOCKER = { recoveryClear: 'RECOVERY_REQUIRED', writeSwitch: 'READ_ONLY' };
 const OPERATION_FILE = /^operation-[A-Za-z0-9_-]+\.json$/;
@@ -33,7 +33,9 @@ const checks = (settings, unresolved) => CHECKS.map(code => ({ code,
   status: code === 'recoveryClear' && unresolved || code === 'writeSwitch' && !settings.allowGlobalWrites ? 'failed' : 'passed' }));
 // What the service cannot prove from here stays a reminder: never reported as
 // verified, and never a reason to demand a human attestation.
-const warnings = (settings, behavior) => [
+const warnings = (settings, behavior, targetText) => [
+  ...(Object.keys(parse(targetText).agents ?? {}).length ? [{ code: 'ROOT_AGENT_OVERRIDES',
+    message: '根级角色配置参与合并并优先生效；普通角色仅更新 preset，根级 agents 保持不变，根级覆盖的草稿值可能不影响运行态。权限与技能为合并声明，最终技能和模型还取决于运行上下文。' }] : []),
   { code: 'RUNTIME_BINDING_UNVERIFIED', message: '服务端无法验证运行中的 OpenCode 实例是否绑定当前目录；写入后需手动重载。' },
   { code: 'WORK_PAUSED_UNVERIFIED', message: '服务端无法验证其他配置修改是否已暂停；请确认没有其他进程正在修改目标文件。' },
   { code: 'MANUAL_RELOAD_REQUIRED', message: '写入不会热生效：手动重载后运行态才使用新配置。' },
@@ -239,14 +241,19 @@ export class NativeWorkbench {
       target = this.target(); global = projectGlobal(target.text, parse(this.defaultText));
       if (behavior.source === 'blocked') fail('UNSAFE_PATH');
     } catch (error) { available = false; blocker = error.code ?? 'GLOBAL_UNAVAILABLE'; }
-    const lower = baseline?.lower ?? mergeLayers(parse(this.defaultText), global);
+    const presetBase = baseline?.layers.presetBase ?? { config: available ? projectPresetBase(target.text, parse(this.defaultText)) : {} };
+    const overlay = baseline?.layers.rootOverlay ?? (available ? rootOverlay(target.text, parse(this.defaultText)) : { agents: {}, readonly: [], resolution: 'combined-declarations' });
+    const lower = baseline?.lower ?? mergeLayers(parse(this.defaultText), presetBase.config);
     const provenance = meta.provenance ?? (meta.revision === 0 ? { version: 1, nativeOverrides: [], behaviorOverrides: {}, invalid: false } : null);
-    const revision = baseline?.layers.revision ?? digest({ targetId: target?.targetId, targetHash: target ? hash(target.text) : null,
+    const revision = baseline?.layers.revision ?? digest({ mergeContractVersion: 2, targetId: target?.targetId, targetHash: target ? hash(target.text) : null,
       defaultsHash: hash(this.defaultText), behaviorRevision: behavior.revision, behavior: effects(behavior), behaviorSource: behavior.source, available });
     const settings = { allowGlobalWrites: meta.settings.allowGlobalWrites, ...effects(behavior), ...(provenance?.behaviorOverrides ?? {}) };
     const resolved = provenance ? applyOverrides(lower, provenance.nativeOverrides) : null;
     return { text: provenance && !provenance.invalid ? effectiveText(text, resolved) : text, settings: provenance ? settings : projectSettings(meta.settings),
-      provenance, lower, blocker, target, behavior, layers: { version: 1, mode: provenance ? 'layered' : 'legacy-unresolved', revision,
+      provenance, lower, blocker, target, behavior, layers: { version: 1, mergeContractVersion: 2,
+        presetBase, rootOverlay: overlay, effective: { config: { ...(resolved ?? lower),
+          agents: mergePresetRootAgents((resolved ?? lower).agents ?? {}, overlay.agents) } },
+        mode: provenance ? 'layered' : 'legacy-unresolved', revision,
         global: { available, config: global, behavior: effects(behavior) },
         draft: { nativeOverrides: clone(provenance?.nativeOverrides ?? []), behaviorOverrides: clone(provenance?.behaviorOverrides ?? {}) },
         lowerText: JSON.stringify(lower, null, 2) + '\n' } };
@@ -295,7 +302,19 @@ export class NativeWorkbench {
         savedText = storedText;
         savedSettings = { ...projectSettings(meta.settings), allowGlobalWrites: false };
       } else {
-        try { provenance.nativeOverrides = validatedOverrides(layered.lower, body.text); provenance.invalid = false; }
+        try {
+          const next = validatedOverrides(layered.lower, body.text), requested = parse(body.text);
+          const prefix = (left, right) => left.every((key, i) => right[i] === key);
+          // Existing explicit shadow intent remains intent even if the new preset
+          // baseline happens to equal it. An unchanged save must not erase it.
+          for (const item of provenance.nativeOverrides) {
+            const shadowed = layered.layers.rootOverlay.readonly.some(lock => prefix(lock.path, item.path) || prefix(item.path, lock.path));
+            const value = item.path.reduce((parent, key) => parent?.[key], requested);
+            if (shadowed && (item.omitted ? value === undefined : digest(value) === digest(item.value)) &&
+              !next.some(other => prefix(other.path, item.path) || prefix(item.path, other.path))) next.push(item);
+          }
+          provenance.nativeOverrides = next; provenance.invalid = false;
+        }
         catch { provenance.invalid = true; }
         const requestedSettings = { ...layered.settings, ...body.settings };
         provenance.behaviorOverrides = Object.fromEntries(BEHAVIOR_KEYS.filter(key =>
@@ -359,7 +378,7 @@ export class NativeWorkbench {
       const results = checks(meta.settings, this.unresolvedOperations());
       const p = { format: PREVIEW_FORMAT, previewId: crypto.randomUUID(), revision: meta.revision, text, sourceHash: hash(text),
         candidateHash: hash(candidate.text), diffDigest: digest({ changes, assets, candidateHash: hash(candidate.text), settings: meta.settings }),
-        assets, settings: meta.settings, requiredConfirmations: [], checks: results, warnings: warnings(meta.settings, behavior),
+        assets, settings: meta.settings, requiredConfirmations: [], checks: results, warnings: warnings(meta.settings, behavior, target.text),
         target: { path: target.path, relative: target.relative, targetId: target.targetId, rootId: target.rootId, snapshot: target.snapshot },
         beforeHash: hash(target.text), behaviorRevision: behavior.revision, expiresAt: this.now() + 86400000 };
       if (this.layerState(meta, rawText).layers.revision !== layered.layers.revision) fail('LAYER_REVISION_STALE');
@@ -409,7 +428,7 @@ export class NativeWorkbench {
         const results = checks(p.settings, this.unresolvedOperations());
         if (hash(candidate.text) !== p.candidateHash || digest(assets) !== digest(p.assets) ||
           digest({ changes, assets, candidateHash: hash(candidate.text), settings: p.settings }) !== p.diffDigest ||
-          digest(results) !== digest(p.checks) || digest(warnings(p.settings, behavior)) !== digest(p.warnings)) fail('STALE_PREVIEW');
+          digest(results) !== digest(p.checks) || digest(warnings(p.settings, behavior, target.text)) !== digest(p.warnings)) fail('STALE_PREVIEW');
         const op = { format: 6, operationId: body.operationId, requestHash, revision: p.revision,
           state: 'pending', code: null, nativeHash: p.candidateHash, beforeHash: p.beforeHash,
           path: target.path, relative: target.relative, targetId: target.targetId, rootId: target.rootId, assets,

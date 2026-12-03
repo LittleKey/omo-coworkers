@@ -240,6 +240,7 @@
   <div class="oc-modal-head">
     <div>
       <h2 id="raw-modal-title" class="oc-card-title">原始 JSONC 草稿</h2>
+      <p class="oc-field-hint">普通角色是 preset 发布源；此处不包含根 agents 的生效覆盖。修改被根配置覆盖的字段会保留在 preset，但不会改变生效值。权限与技能按原生规则合并。</p>
       <div id="raw-byte-badge" class="oc-subtitle">0 / 50,000 bytes</div>
     </div>
     <button id="raw-close-btn" type="button" class="oc-btn oc-btn-xs oc-btn-ghost">关闭</button>
@@ -346,7 +347,7 @@
     <div class="oc-banner" data-tone="warning">
       <div class="oc-banner-main">
         <div class="oc-banner-title">将替换插件私有草稿原文</div>
-        <div class="oc-banner-body">写入开关与守卫设置保留，不发布；先前的列表“撤销移除”记录与未完成输入将失效。服务端导入只解析当前目标中的 preset 容器为平铺草稿，不会改写全局文件。</div>
+        <div class="oc-banner-body">写入开关与守卫设置保留，不发布；先前的列表“撤销移除”记录与未完成输入将失效。服务端导入只解析当前目标中的 preset 容器为平铺草稿，不会改写全局文件。根 agents 不会吸收入 preset；粘贴原文中受根配置覆盖的修改会保留，但不会改变生效值。</div>
       </div>
     </div>
     <div class="oc-field">

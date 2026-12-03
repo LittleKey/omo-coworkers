@@ -36,7 +36,7 @@ test('fresh inherits actual non-default editor fields and fills defaults with ze
     options: { privateOption: 'AGENT_SECRET' } }, custom: { model: 'fixture/custom', variant: 'high' } },
     acpAgents: { claude: { command: 'custom', env: { ANTHROPIC_MODEL: 'global', API_KEY: 'ENV_SECRET' } } },
     unrelated: 'ROOT_SECRET' });
-  const s = wb.snapshot(), doc = parse(s.draft.text);
+  const s = wb.snapshot(), doc = s.layers.effective.config;
   assert.equal(doc.agents.oracle.model, 'fixture/global'); assert.equal(doc.agents.oracle.temperature, 0);
   assert.equal(doc.agents.oracle.skills_include_local, false); assert.equal(doc.agents.oracle.prompt, 'global prompt');
   assert.equal(doc.agents.custom.model, 'fixture/custom'); assert.ok(doc.agents.fixer.model);
@@ -48,13 +48,13 @@ test('fresh inherits actual non-default editor fields and fills defaults with ze
 });
 
 test('explicit default differs from global; clear reveals global and later global follows without new overrides', () => {
-  const { wb, file } = fixture({ agents: { oracle: { model: 'fixture/global' } } });
+  const { wb, file } = fixture({ preset: 'selected', presets: { selected: { agents: { oracle: { model: 'fixture/global' } } } } });
   const defaultModel = parse(wb.defaultText).agents.oracle.model;
   save(wb, doc => { doc.agents.oracle.model = defaultModel; return doc; });
   assert.ok(wb.snapshot().layers.draft.nativeOverrides.some(o => o.path.join('.') === 'agents.oracle.model' && o.value === defaultModel));
   save(wb, doc => { doc.agents.oracle.model = 'fixture/global'; return doc; });
   assert.deepEqual(wb.snapshot().layers.draft.nativeOverrides, []);
-  fs.writeFileSync(file, '{"agents":{"oracle":{"model":"fixture/later"}}}');
+  fs.writeFileSync(file, '{"preset":"selected","presets":{"selected":{"agents":{"oracle":{"model":"fixture/later"}}}}}');
   assert.equal(parse(wb.snapshot().draft.text).agents.oracle.model, 'fixture/later');
 });
 
@@ -72,7 +72,7 @@ test('token binds identity/hash/defaults/behavior; stale and old saves cannot mu
 });
 
 test('invalid autosave retains provenance across WAL/restart and valid correction restores explicit false/empty/absence', () => {
-  const { wb, root, directory } = fixture({ agents: { oracle: { description: 'global', temperature: 1 } } });
+  const { wb, root, directory } = fixture({ preset: 'selected', presets: { selected: { agents: { oracle: { description: 'global', temperature: 1 } } } } });
   save(wb, doc => { doc.agents.oracle.description = 'private'; doc.agents.oracle.skills = []; doc.agents.oracle.skills_include_local = false;
     doc.privateExtra = { nullable: null, empty: '' }; delete doc.agents.oracle.temperature; return doc; });
   const explicit = wb.snapshot().layers.draft.nativeOverrides;
@@ -147,7 +147,7 @@ test('target/behavior drift rejects fixed operation and unsupported selected mar
 });
 
 test('explicit replacements bind token, import is supported global with fills and reset selects defaults', () => {
-  const { wb } = fixture({ agents: { oracle: { model: 'fixture/global' } }, unrelated: 'secret' });
+  const { wb } = fixture({ preset: 'selected', presets: { selected: { agents: { oracle: { model: 'fixture/global' } } } }, unrelated: 'secret' });
   const replace = (method, mutationId) => { const s = wb.snapshot(); return wb[method]({ expectedRevision: s.revision, mutationId, confirm: true, layerRevision: s.layers.revision }); };
   replace('resetDefaults', 'reset_defaults'); assert.equal(parse(wb.snapshot().draft.text).agents.oracle.model, parse(wb.defaultText).agents.oracle.model);
   assert.ok(wb.snapshot().layers.draft.nativeOverrides.length);
@@ -161,7 +161,7 @@ test('layered compiler preserves JSONC sibling spans and roster removal, permiss
   const candidate = compilePreset(source, target, { layered: true });
   assert.ok(candidate.text.startsWith('// kept\r\n')); assert.ok(candidate.text.includes('"unrelated" : {"value":3}'));
   assert.deepEqual(JSON.parse(JSON.stringify(candidate.config.council.presets.default)), { stay: { model: 'fixture/b', extra: 4 } });
-  refuses(() => compilePreset('{"agents":{"oracle":{"permission":{"*":"allow"}}}}', target, { layered: true }), 'ROOT_AGENT_OVERRIDES');
+  assert.equal(compilePreset('{"agents":{"oracle":{"permission":{"*":"allow"}}}}', target, { layered: true }).config.agents.oracle.permission['*'], 'deny');
 });
 
 test('invalid actual global is unavailable rather than silently absent; pinned schema limits remain unchanged', () => {
@@ -204,7 +204,7 @@ test('explicit global adoption backs up unresolved bytes; old legacy save is ret
   assert.equal(receipt.layers.mode, 'legacy-unresolved');
   const s = wb.snapshot(); wb.adoptLayers({ expectedRevision: 2, mutationId: 'inherit_global', confirm: true, choice: 'global', layerRevision: s.layers.revision });
   assert.deepEqual(wb.snapshot().layers.draft, { nativeOverrides: [], behaviorOverrides: {} });
-  assert.equal(parse(wb.snapshot().draft.text).agents.oracle.model, 'fixture/global');
+  assert.equal(wb.snapshot().layers.effective.config.agents.oracle.model, 'fixture/global');
   assert.equal(wb.snapshot().settings.allowGlobalWrites, false);
   assert.equal(fs.readFileSync(path.join(directory, 'native-v1/legacy-draft-backup.jsonc'), 'utf8'), raw);
   refuses(() => wb.save({ expectedRevision: 3, mutationId: 'missing_layer_token', text: raw, settings: wb.snapshot().settings }), 'LAYER_REVISION_STALE');
@@ -270,7 +270,7 @@ test('unavailable actual global still permits private OFF with exact token while
     refuses(() => preview(restarted), 'GLOBAL_UNAVAILABLE'); assert.equal(restarted.load('preview.json'), null);
     assert.equal(fs.readFileSync(file, 'utf8'), unavailable);
     fs.writeFileSync(file, '{"agents":{"oracle":{"model":"fixture/recovered"}}}');
-    assert.equal(parse(restarted.snapshot().draft.text).agents.oracle.model, 'fixture/recovered');
+    assert.equal(restarted.snapshot().layers.effective.config.agents.oracle.model, 'fixture/recovered');
     assert.equal(parse(restarted.snapshot().draft.text).agents.oracle.description, 'private edit');
     assert.equal(restarted.snapshot().settings.allowGlobalWrites, false);
   }

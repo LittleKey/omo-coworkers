@@ -29,6 +29,36 @@ export function projectGlobal(text, defaults) {
   }
   return config;
 }
+export function projectPresetBase(text, defaults) {
+  const config = parse(text);
+  return projectGlobal(JSON.stringify({ ...config, agents: {} }), defaults);
+}
+export function rootOverlay(text, defaults) {
+  const raw = parse(text).agents ?? {};
+  const agents = projectGlobal(JSON.stringify({ agents: raw }), defaults).agents;
+  const aliases = { explore: 'explorer', librarian: 'explorer', 'frontend-ui-ux-engineer': 'designer' };
+  const readonly = [];
+  const skills = ['skills', 'skills_add', 'skills_remove', 'skills_include_local'];
+  for (const [name, entry] of Object.entries(agents)) {
+    const sources = Object.entries(raw).filter(([id]) => (aliases[id] ?? id) === name);
+    const lock = (keys, reason) => {
+      for (const key of keys) readonly.push({ path: ['agents', name, key],
+        sourcePaths: sources.flatMap(([id, value]) => Object.keys(value).filter(field => keys.includes(field))
+          .map(field => ['agents', id, field])), reason });
+    };
+    if (skills.some(key => Object.hasOwn(entry, key))) lock(skills, 'root-skills');
+    if (['model', 'inheritModelFrom'].some(key => Object.hasOwn(entry, key))) lock(['model', 'inheritModelFrom'], 'root-model');
+    const leaves = (value, keys) => {
+      if (object(value) && keys.at(-1) !== 'permission') {
+        for (const [key, child] of Object.entries(value)) leaves(child, [...keys, key]);
+      } else readonly.push({ path: ['agents', name, ...keys], sourcePaths: sources
+        .filter(([, source]) => keys.every((key, i) => Object.hasOwn(keys.slice(0, i).reduce((value, part) => value?.[part], source) ?? {}, key)))
+        .map(([id]) => ['agents', id, ...keys]), reason: 'root-field' });
+    };
+    for (const [key, value] of Object.entries(entry)) if (![...skills, 'model', 'inheritModelFrom'].includes(key)) leaves(value, [key]);
+  }
+  return { agents, readonly, resolution: 'combined-declarations' };
+}
 export function mergeLayers(base, upper, keys = []) {
   if (!object(base) || !object(upper) || atomic(keys)) return structuredClone(upper);
   const result = structuredClone(base);

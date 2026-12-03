@@ -27,6 +27,10 @@ test('v5 explicit native import preserves ACP native fields; managed preset publ
     assert.equal((await call('/workbench/import-native',{expectedRevision:0,layerRevision:initial.layers.revision,mutationId:'http_import_1',confirm:true})).status,200);
     const snapshot = (await call('/workbench')).body;
     const draft = JSON.parse(snapshot.draft.text);
+    const defaultOracle = JSON.parse(snapshot.defaults.text).agents.oracle;
+    assert.deepEqual(draft.agents.oracle, defaultOracle);
+    assert.equal(snapshot.layers.effective.config.agents.oracle.model, agents.oracle.model);
+    assert.equal(snapshot.layers.effective.config.agents.oracle.variant, agents.oracle.variant);
     assert.equal(draft.acpAgents.claude.permissionMode, 'reject');
     assert.equal(draft.acpAgents.claude.timeoutMs, 2147483647);
     assert.equal(draft.acpAgents.claude.env.TOKEN, undefined);
@@ -57,7 +61,12 @@ test('v5 explicit native import preserves ACP native fields; managed preset publ
     const native=JSON.parse(fs.readFileSync(file));
     assert.equal(native.preset, 'omo-coworkers');
     assert.deepEqual(native.agents, agents);
-    assert.equal(native.presets[native.preset].agents.oracle.model, 'fixture/oracle');
+    assert.ok(fs.readFileSync(file, 'utf8').includes('"agents":' + JSON.stringify(agents)));
+    assert.deepEqual(native.presets[native.preset].agents.oracle, defaultOracle);
+    const published = (await call('/workbench')).body;
+    assert.deepEqual(JSON.parse(published.draft.text).agents.oracle, defaultOracle);
+    assert.equal(published.layers.effective.config.agents.oracle.model, agents.oracle.model);
+    assert.equal(published.layers.effective.config.agents.oracle.variant, agents.oracle.variant);
     assert.equal(native.acpAgents.claude.command, 'personal');
     assert.equal(native.acpAgents.claude.permissionMode, 'ask');
     assert.equal(native.acpAgents.claude.timeoutMs, 2147483647);

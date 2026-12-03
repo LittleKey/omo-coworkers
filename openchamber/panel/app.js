@@ -17,6 +17,8 @@ import { browserId } from './id.js'
 import { agentState, setAgentEnabled, writeDisabledAgents } from './agent-state.js'
 import { validateNewAgent, insertAgent } from './add-agent.js'
 import { reviewLayers, layerValue, fieldLayerRecords } from './layers.js'
+import { effectiveConfig, rootLocks, rootNote } from './root-overlay.js'
+import { fieldValue, sourceFieldValue } from './fields.js'
 
 const trace = createDiagnostics()
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
@@ -51,12 +53,29 @@ let recoveryInvalid = [] // stored values that are not valid records: shown, nev
 
 const memory = () => queue.state.memory
 const parsedOrNull = () => { try { return parseNative(memory().text) } catch { return null } }
+const effectiveOrNull = () => { const source = parsedOrNull(); return source && effectiveConfig(source, queue.state.layers) }
+const displayValue = path => fieldValue(effectiveOrNull(), path)
+const canWrite = path => rootLocks(queue?.state.layers, path).length === 0
+function disableRootControls(node) {
+  for (const child of node.children) {
+    if (['INPUT','TEXTAREA','SELECT','BUTTON'].includes(child.tagName)) child.disabled = true
+    if (child.children) disableRootControls(child)
+  }
+}
+function guardedText(text) {
+  const before = parsedOrNull(), after = parseNative(text)
+  if (!before) return false
+  const changedLock = (queue.state.layers?.rootOverlay?.readonly || []).some(lock => !same(sourceFieldValue(before,lock.path),sourceFieldValue(after,lock.path)))
+  if (changedLock) { toast('warning','根配置控制此字段','结构化编辑不能修改只读字段；原有 preset 草稿保持不变。'); return false }
+  return true
+}
 const busy = () => operationBusy || previewBusy || actionBusy
 
 function layerReview() {
   return queue ? reviewLayers({ layers: queue.state.layers, defaults: snapshot?.defaults, ...memory() }) : { available:false, records:[] }
 }
 function restoreLayer(record) {
+  if (record.scope === 'native' && !canWrite(record.path)) return
   if (fieldDrafts.size) { toast('warning','存在未完成输入','请先完成或取消字段输入后再恢复。'); return }
   if (record.scope === 'behavior') queue.editSetting(record.path[0], record.lower.value)
   else {
@@ -68,12 +87,13 @@ function restoreLayer(record) {
 }
 function layerComparison(record) {
   const detail = h(document,'details',{class:'oc-layer-compare'})
-  detail.append(h(document,'summary',{text:record.status === 'fill' ? '默认待补齐' : '对比','aria-label':record.status === 'fill' ? '默认待补齐，展开对比' : '草稿已修改，展开对比'}))
+  detail.append(h(document,'summary',{text:record.root ? '根配置 · 查看来源' : record.status === 'fill' ? '默认待补齐' : '对比','aria-label':record.root ? '根配置只读，展开对比' : record.status === 'fill' ? '默认待补齐，展开对比' : '草稿已修改，展开对比'}))
   const body = h(document,'div',{class:'oc-layer-values'})
-  for (const [label,value] of [['全局',record.global],['当前',record.current],['默认',record.default]]) {
+  for (const [label,value] of record.root ? [['当前生效声明',record.effective],['preset 草稿',record.current],['preset 基准',record.global]] : [['全局',record.global],['当前',record.current],['默认',record.default]]) {
     body.append(h(document,'div',null,h(document,'span',{class:'oc-muted',text:label}),h(document,'pre',{class:'mono',text:layerValue(value)})))
   }
-  if (record.status === 'draft') body.append(button(document,record.global.present ? '恢复全局' : '撤销草稿修改',{className:'oc-btn-xs',onClick:()=>restoreLayer(record)}))
+  if (record.root) body.append(h(document,'p',{class:'oc-field-hint',text:rootNote(record.path)}))
+  if (record.status === 'draft' && !record.root) body.append(button(document,record.global.present ? '恢复全局' : '撤销草稿修改',{className:'oc-btn-xs',onClick:()=>restoreLayer(record)}))
   detail.append(body)
   return detail
 }
@@ -107,7 +127,10 @@ function renderLayerMarks() {
   }
   for (const node of document.querySelectorAll('[data-layer-path]')) {
     const path = JSON.parse(node.getAttribute('data-layer-path')), scope = node.getAttribute('data-layer-scope') || 'native'
-    const records = fieldLayerRecords(review.records,path,scope).filter(r=>r.status!=='global')
+    const records = fieldLayerRecords(review.records,path,scope).filter(r=>r.status!=='global' || r.root)
+    const locks = scope === 'native' ? rootLocks(queue.state.layers,path) : []
+    if (locks.length) { node.classList.add('oc-root-readonly'); disableRootControls(node) }
+    else node.classList.remove('oc-root-readonly')
     const old = [...node.children].filter(n=>n.classList?.contains('oc-layer-compare'))
     const signature = records.length ? JSON.stringify(records) : ''
     if (node.layerSignature !== signature) {
@@ -121,10 +144,15 @@ function renderLayerMarks() {
       node.layerSignature = signature
     }
     node.classList.remove('oc-layer-draft','oc-layer-fill')
-    if (signature) node.classList.add(`oc-layer-${records.some(r=>r.status==='draft')?'draft':'fill'}`)
+    if (records.some(r=>r.status!=='global' && !r.root)) node.classList.add(`oc-layer-${records.some(r=>r.status==='draft' && !r.root)?'draft':'fill'}`)
     // Never hide a focused or unfinished editor while its live value returns to global.
     const held = fieldDrafts.has(JSON.stringify(path)) || node.contains(document.activeElement)
-    node.hidden = Boolean(review.available && pendingOnly && !signature && !held)
+    node.hidden = Boolean(review.available && pendingOnly && !records.some(r=>r.status!=='global') && !locks.length && !held)
+  }
+  for (const node of document.querySelectorAll('[data-editor-group-path]')) {
+    if (rootLocks(queue.state.layers, JSON.parse(node.getAttribute('data-editor-group-path'))).length) {
+      node.classList.add('oc-root-readonly'); disableRootControls(node)
+    }
   }
   const summary = $('layer-publish-summary')
   if (summary) {
@@ -132,11 +160,12 @@ function renderLayerMarks() {
     summary.replaceChildren()
     if (review.available) {
       summary.append(h(document,'h3',{class:'oc-card-title',text:'当前待发布内容'}))
+      if (queue.state.layers?.rootOverlay?.readonly?.length) summary.append(h(document,'p',{class:'oc-field-hint',text:'普通角色仅发布到 preset，根 agents 保持原样。根配置控制的字段只读；原文中的同字段修改会保留，但不会覆盖根配置。权限与技能按原生规则合并。'}))
       for (const [status,title] of [['draft','草稿修改'],['fill','默认待补齐']]) {
         const records = review.pending.filter(r=>r.status===status)
         if (!records.length) continue
         const group = h(document,'details',{class:'oc-layer-group'},h(document,'summary',{text:`${title} · ${records.length} 项`}))
-        for (const record of records) group.append(h(document,'div',{class:'oc-layer-summary-item'},h(document,'code',{text:record.path.join('.')}),h(document,'pre',{text:`${layerValue(record.global)} → ${layerValue(record.current)}`})))
+         for (const record of records) group.append(h(document,'div',{class:'oc-layer-summary-item'},h(document,'code',{text:record.path.join('.') + (record.root ? ' · 根配置参与，preset 修改不保证生效' : '')}),h(document,'pre',{text:`${layerValue(record.global)} → ${layerValue(record.current)}`})))
         summary.append(group)
       }
       if (!review.pending.length) summary.append(h(document,'p',{class:'oc-muted',text:'没有待发布的字段差异。'}))
@@ -156,6 +185,7 @@ const checkLabels = {
   writeSwitch: '写入开关已开启（allowGlobalWrites）',
 }
 const warningLabels = {
+  ROOT_AGENT_OVERRIDES: '根配置保持优先；普通角色仅写入 preset，部分 preset 修改不会生效',
   RUNTIME_BINDING_UNVERIFIED: '运行实例绑定未验证',
   WORK_PAUSED_UNVERIFIED: '其他修改是否暂停未验证',
   MANUAL_RELOAD_REQUIRED: '写入后需手动重载',
@@ -170,7 +200,7 @@ const messages = {
   UNSUPPORTED_PRESET_IMPORT: '当前预设含 marketplace 激活，暂不能转换为平铺草稿；现有草稿未更改。',
   EMPTY_AGENT_PRESET: '没有可发布的角色，请添加至少一个角色后重新预览；私有草稿已保留。',
   SOURCE_PRESET_UNSUPPORTED: '维护源包含 preset / presets；请在高级原文中整理为独立配置后重新预览。不会自动转换。',
-  ROOT_AGENT_OVERRIDES: '全局根 agents 与受管 preset 存在冲突，根配置保持原样；请人工核对后重新预览。',
+  ROOT_AGENT_OVERRIDES: '根配置保持优先；preset 修改会保留，受覆盖字段不会改变实际生效值。',
   INVALID_NATIVE_TARGET: '目标或合成后的配置无效；请人工核对目标配置，未执行自动修复。',
   STALE_PREVIEW: '预览已过期或发布格式已更新；请重新预览。旧操作只能查询结果。',
   PERSONAL_CONTENT_BLOCKED: '提示词资源含个人内容保护拦截；请核对服务端指出的资源。',
@@ -181,7 +211,7 @@ const catalogLabels = { waiting: '等待模型目录', live: 'CLI 目录 · 运�
 const diagnosticLabels = { timeout: '超时（每条命令 18 秒上限）', 'location-mismatch': '来源目录失配', 'output-limit': '结果超限', 'malformed-output': '结果格式无效', 'cli-failed': 'CLI 未完成' }
 const blockerText = {
   READ_ONLY: ['只读阻断：READ_ONLY（allowGlobalWrites 已关闭）', '当前工作台处于只读保护模式，可自由检查所有语义差异，但禁止提交写入操作。', '开启写入权限', () => { queue.editSetting('allowGlobalWrites', true); renderSettings(); renderStatus() }],
-  ROOT_AGENT_OVERRIDES: ['发布阻断：ROOT_AGENT_OVERRIDES（目标根级 agents 覆盖冲突）', '全局根 agents 与受管 preset 存在冲突，根配置保持原样。可点击“导入原生”吸收根级覆盖，或先清理目标文件中的根级冲突键后再预览。', '前往导入原生', openImport],
+  ROOT_AGENT_OVERRIDES: ['发布阻断：根配置合并未通过验证', '根配置与 preset 的最终合并结果未通过服务端验证；草稿与根配置均保留，请检查预览详情。', '打开原始 JSONC', openRawModal],
   STALE_PREVIEW: ['快照已到期：STALE_PREVIEW', '预览已过期或发布格式已更新；请重新生成预览。旧操作只能查询结果。', '重新生成预览', openPreview],
   UNSAFE_OR_UNAVAILABLE_TARGET: ['发布阻断：目标不可用或不安全', '服务端未绑定可写目标，不能生成预览或发布。', '打开原始 JSONC', openRawModal],
   OPERATION_PENDING: ['发布结果待查询', '有发布操作的结果尚未确认；查询到结果前不会再次发布。', '查询状态', queryOperations],
@@ -246,6 +276,9 @@ const editor = createEditor({
   onInvalid: message => toast('error', '未完成', message),
   blockedKeys: path => (isAcpAgentPath(path) ? ACP_UNSUPPORTED : []),
   blockedMessage: name => `不支持 ${name}：ACP 传输包装模型没有 variant / requestedVariant / wrapperVariant 字段；外部进程内部使用的模型不会被推断或改写。`,
+  displayValue,
+  canWrite,
+  beforeCommit: guardedText,
 })
 
 function changed({ quiet, focusAdd } = {}) {
@@ -353,12 +386,12 @@ function renderAgentInheritanceHint() {
   const hint = $('agent-inheritance-hint')
   if (!hint) return
   const entry = entries().find(item => item.key === selected && item.kind === 'agent')
-  const label = inheritedModelLabel(entry && parsedOrNull()?.agents?.[entry.path[1]])
-  hint.textContent = label ? `${label}；填写显式模型后将优先使用该模型。` : ''
+  const label = inheritedModelLabel(entry && effectiveOrNull()?.agents?.[entry.path[1]])
+  hint.textContent = label ? `${label}；${entry && !canWrite([...entry.path,'model']) ? '来源由根配置控制，当前只读。' : '填写显式模型后将优先使用该模型。'}` : ''
   hint.hidden = !label
 }
 function entries() {
-  const doc = parsedOrNull()
+  const doc = effectiveOrNull()
   const list = []
   if (!doc) return list
   for (const role of Object.keys(objectValue(doc.agents) || {})) {
@@ -430,6 +463,8 @@ function beginContext() {
   ctx.commit = text => { if (!ctx.isCurrent()) return false; return editor.commitText(text, ctx) }
   ctx.known = knownStrings
   ctx.openRaw = openRawModal
+  ctx.displayValue = displayValue
+  ctx.canWrite = canWrite
   return ctx
 }
 function mountList(parent, ctx, path, listKey, options) {
@@ -439,7 +474,7 @@ function mountList(parent, ctx, path, listKey, options) {
 }
 const modelOptions = () => catalog.models.map(m => ({ id: modelId(m), provider: m.providerID, badge: 'CLI', tone: 'info' }))
 const variantOptions = modelPath => () => {
-  const model = editor.currentValue(modelPath)
+  const model = displayValue(modelPath)
   const entry = catalog.models.find(m => modelId(m) === model)
   return (entry?.variants || []).filter(v => typeof v === 'string').map(v => ({ id: v, badge: 'CLI', tone: 'warning' }))
 }
@@ -467,6 +502,7 @@ function combo(parent, ctx, { id, label, path, allowClear = false, placeholder =
   const live = control => editor.assertCurrent(mine) || (stale(control), false)
   const own = detail => detail?.control ?? document.getElementById(id)
   const apply = (value, { liveTyping, control = own(arguments[1]) } = {}) => {
+    if (!canWrite(path)) return
     const current = editor.currentValue(path)
     if (same(current, value) && live()) { base = current; return }
     if (!same(current, base) || !live(control)) { if (editor.assertSession(mine)) stale(control); return }
@@ -480,15 +516,16 @@ function combo(parent, ctx, { id, label, path, allowClear = false, placeholder =
     } catch (e) { toast('error', '未完成', e.message) }
   }
   const mounted = mountCombobox(parent, {
-    id, label, value: base, allowClear, placeholder, options, describe, emptyText, popupTitle, doc: document,
+    id, label, value: displayValue(path), allowClear, placeholder, options, disabled: !canWrite(path), describe: canWrite(path) ? describe : () => ({tone:'',text:'根配置 · 只读'}), emptyText, popupTitle, doc: document,
     onApply: apply,
     onClear: detail => {
+      if (!canWrite(path)) return
       const control = own(detail)
       if (!same(editor.currentValue(path), base) || !live(control)) { if (editor.assertSession(mine)) stale(control); return }
       try { if (!editor.commitText(editField(memory().text, path, undefined, { remove: true }), mine)) return; base = undefined; changed({}) } catch (e) { toast('error', '未完成', e.message) }
     },
     // The picker lists this field's own candidates (options), never a different catalog.
-    onBrowse: origin => openPicker({ ...origin, options }),
+    onBrowse: origin => { if (canWrite(path)) openPicker({ ...origin, options }) },
   })
   parent.lastChild.setAttribute('data-layer-path', JSON.stringify(path))
   return mounted
@@ -563,7 +600,7 @@ function renderPane() {
     return
   }
   const ctx = beginContext()
-  const doc = parsedOrNull()
+  const doc = effectiveOrNull()
   if (entry.kind === 'agent') renderAgent(pane, ctx, entry.path[1], doc)
   else if (entry.kind === 'acp') renderAcp(pane, ctx, entry.path[1], doc)
   else renderCouncil(pane, ctx, entry.path.length === 3 ? entry.path[2] : null, doc)
@@ -578,13 +615,14 @@ function renderAgent(pane, ctx, role, doc) {
       h(document, 'h2', { class: 'oc-card-title', id: 'role-title', tabIndex: -1 }, h(document, 'span', { class: 'mono', text: `agents.${role}` }), ' ', stateBadge),
       h(document, 'p', { class: 'oc-card-desc', text: '模型与推理深度支持自由文本输入与目录建议；应用建议仅回填当前字段，不会重写其他角色。' }))))
   head.append(enabledSwitch(ctx, role, doc))
+  if (rootLocks(queue.state.layers,['agents',role],true).length) head.append(h(document,'p',{class:'oc-field-hint',text:'根配置参与当前生效值：灰色字段由根配置控制，其余字段仍可修改 preset。原始 JSONC 仅展示 preset 草稿；移除其中角色不会移除根配置角色。'}))
   pane.append(head)
   if (!cfg) { pane.append(banner(document, 'warning', '角色字段不是对象', `agents.${role} 不是 JSON 对象，请在“原始 JSONC”中检查。`)); return }
   const modelCard = h(document, 'div', { class: 'oc-card' },
     h(document, 'div', { class: 'oc-card-head' }, h(document, 'h3', { class: 'oc-card-title', text: '模型与推理深度' }), badge(document, catalogLabel(), 'info')))
   const inheritance = inheritedModelLabel(cfg)
   modelCard.append(h(document, 'div', { id: 'agent-inheritance-hint', class: 'oc-field-hint', hidden: !inheritance,
-    text: inheritance ? `${inheritance}；填写显式模型后将优先使用该模型。` : '' }))
+    text: inheritance ? `${inheritance}；${canWrite(['agents',role,'model']) ? '填写显式模型后将优先使用该模型。' : '来源由根配置控制，当前只读。'}` : '' }))
   const columns = h(document, 'div', { class: 'oc-two-col' })
   const modelPath = ['agents', role, 'model'], variantPath = ['agents', role, 'variant']
   combo(columns, ctx, { id: `model-input-${role}`, label: '模型标识 (model)', path: modelPath, placeholder: '输入或搜索 provider/model，支持自由文本', options: modelOptions, describe: describeModel, popupTitle: 'CLI 目录 · provenance: unverified' })
@@ -1519,7 +1557,7 @@ function bind() {
   $('open-raw-btn').addEventListener('click', openRawModal)
   $('open-diag-btn').addEventListener('click', openDiagModal)
   $('import-native-btn').addEventListener('click', openImport)
-  $('reset-defaults-btn').addEventListener('click', () => showData('重置为内置默认', '将把插件私有草稿原文替换为内置默认配置；写入开关与守卫设置保留，不发布。', { confirmLabel: '重置草稿', onConfirm: () => confirmReplace('/workbench/reset-defaults', '重置为内置默认') }))
+  $('reset-defaults-btn').addEventListener('click', () => showData('重置为内置默认', '将把插件私有草稿原文替换为内置默认配置；写入开关与守卫设置保留，不发布。普通角色仅重置 preset 草稿，根 agents 不变；被覆盖字段在 preset 中的潜在修改会重置，但当前生效值不变。', { confirmLabel: '重置草稿', onConfirm: () => confirmReplace('/workbench/reset-defaults', '重置为内置默认') }))
   $('global-toast-close').addEventListener('click', () => { $('global-toast').hidden = true })
   $('toggle-allow-writes').addEventListener('click', () => { queue.editSetting('allowGlobalWrites', !memory().settings.allowGlobalWrites); renderSettings(); renderStatus() })
   $('toggle-claude-guard').addEventListener('click', () => { queue.editSetting('claudeGuardEnabled', !memory().settings.claudeGuardEnabled); renderSettings(); renderStatus() })

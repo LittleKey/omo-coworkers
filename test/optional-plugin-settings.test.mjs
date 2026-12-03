@@ -91,7 +91,7 @@ test('three independent effects bind preview/digest/WAL/readback without enterin
     updateBehaviorSettings({ ...options, revision: readBehaviorSettings(options).revision, ...off });
     const flags = { ...off, [key]: true }; save(wb, flags);
     const { p, body } = preview(wb), stored = wb.read('preview.json');
-    assert.equal(stored.format, 9);
+    assert.equal(stored.format, 10);
     assert.deepEqual(project(stored.settings), flags);
     assert.ok(p.changes.some(change => change.keys.join('.') === `@metadata.${key}` && change.after === true));
     assert.ok(p.warnings.some(warning => /重新加载|重载|本地行为/.test(warning.message)));

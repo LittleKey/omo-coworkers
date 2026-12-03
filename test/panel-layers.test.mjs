@@ -21,7 +21,7 @@ function realQueueFixture(t, drift) {
   fs.mkdirSync(root);fs.mkdirSync(directory)
   t.after(()=>fs.rmSync(owned,{recursive:true,force:true}))
   const file=path.join(root,'oh-my-opencode-slim.jsonc')
-  fs.writeFileSync(file,JSON.stringify({agents:{oracle:{model:'fixture/model',temperature:0.9}}}))
+  fs.writeFileSync(file,JSON.stringify({preset:'fixture',presets:{fixture:{agents:{oracle:{model:'fixture/model',temperature:0.9}}}},agents:{oracle:{temperature:0.8}}}))
   updateBehaviorSettings({root,revision:readBehaviorSettings({root}).revision,claudeGuardEnabled:false,vibeguardEnabled:false,staleReasoningEnabled:false})
   const wb=new NativeWorkbench({root,directory}),snapshot=wb.snapshot(),commit=wb.commit.bind(wb)
   let once=true

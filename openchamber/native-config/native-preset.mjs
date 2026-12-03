@@ -55,6 +55,12 @@ export function mergeNativeAgents(base, override) {
     value.model === undefined && value.inheritModelFrom !== undefined) delete result[name].model;
   return result;
 }
+// Native resolves a selected preset as an override on an empty agent map before
+// applying root agents. Alias/canonical inheritance can delete a preset model
+// during that first phase; using unresolved preset declarations as a base loses it.
+export function mergePresetRootAgents(presetAgents, rootAgents) {
+  return mergeNativeAgents(mergeNativeAgents({}, presetAgents), rootAgents);
+}
 function contains(expected, actual) {
   if (!object(expected)) return isDeepStrictEqual(expected, actual);
   return object(actual) && Object.entries(expected).every(([key, value]) => contains(value, actual[key]));
@@ -146,7 +152,7 @@ export function compilePreset(sourceText, targetText, { layered = false } = {}) 
     // root agents) in compact JSON. modify/applyEdits change only owned spans.
     text = jsonc.applyEdits(text, jsonc.modify(text, keys, value, {}));
   };
-  const inherited = layered ? parse(importNativeSource(targetText)) : null;
+  const inherited = layered ? parse(importNativeSource(JSON.stringify({ ...before, agents: {} }))) : null;
   const preserveExtras = (existing, entry) => ({ ...Object.fromEntries(Object.entries(existing ?? {})
     .filter(([key]) => !agentFields.includes(key))), ...entry });
   const managedAgents = layered ? Object.fromEntries([...new Set([...Object.keys(inherited.agents ?? {}), ...Object.keys(source.agents)])]
@@ -172,11 +178,12 @@ export function compilePreset(sourceText, targetText, { layered = false } = {}) 
     if (error.code === 'NATIVE_TEXT_TOO_LARGE') throw error;
     fail('INVALID_NATIVE_TARGET');
   }
-  const intended = mergeNativeAgents({}, source.agents ?? {});
+  const intended = layered ? mergePresetRootAgents(managedAgents, before.agents ?? {}) : mergeNativeAgents({}, source.agents ?? {});
   const effective = layered ? parse(importNativeSource(text)).agents : mergeNativeAgents(source.agents ?? {}, candidate.agents ?? {});
   // Permission rules are ordered, and skill directives change effective grants.
   // Ordinary field containment cannot prove either kind of authority compatible.
-  if (Object.entries(intended).some(([name, agent]) => !compatibleAgent(agent, effective[name]))) fail('ROOT_AGENT_OVERRIDES');
+  if (layered ? !sameLayerValue(intended, effective, ['agents']) :
+    Object.entries(intended).some(([name, agent]) => !compatibleAgent(agent, effective[name]))) fail('ROOT_AGENT_OVERRIDES');
   return { text, config: candidate, before };
 }
 

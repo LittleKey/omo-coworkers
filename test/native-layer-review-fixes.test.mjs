@@ -46,7 +46,7 @@ test('R1 exact Oracle agents/Council inputs remove omitted supported fields and 
   assert.equal(actual.model, undefined); assert.equal(actual.inheritModelFrom, 'session'); assert.deepEqual(actual.skills, []);
 });
 
-test('R1 real fixed candidate removes supported source omissions, preserves secrets privately opaque, and still refuses incompatible root authority/skills/model', () => {
+test('R1 real fixed candidate removes supported source omissions, preserves secrets privately opaque, and respects root authority/skills/model', () => {
   const { wb, file } = fixture({ preset: 'selected', presets: { selected: { agents: { oracle: { model: 'p/m',
     temperature: 0.9, permission: { bash: 'deny', read: 'allow' }, options: { private: 'UNPROJECTED_SECRET' } } } } } });
   save(wb, { agents: { oracle: { model: 'p/m', permission: { read: 'ask' } } } }); const p = preview(wb);
@@ -62,7 +62,10 @@ test('R1 real fixed candidate removes supported source omissions, preserves secr
     [{ permission: { '*': 'deny' } }, { permission: { bash: 'allow' } }],
     [{ skills: ['keep'] }, { skills_remove: ['keep'] }],
     [{ inheritModelFrom: 'session' }, { model: 'p/root' }],
-  ]) refused(() => compilePreset(JSON.stringify({ agents: { oracle: source } }), JSON.stringify({ agents: { oracle: root } }), { layered: true }), 'ROOT_AGENT_OVERRIDES');
+  ]) {
+    assert.ok(compilePreset(JSON.stringify({ agents: { oracle: source } }), JSON.stringify({ agents: { oracle: root } }), { layered: true }));
+    refused(() => compilePreset(JSON.stringify({ agents: { oracle: source } }), JSON.stringify({ agents: { oracle: root } })), 'ROOT_AGENT_OVERRIDES');
+  }
 });
 
 test('R2 real previews expose atomic ordered top/nested permissions for agent and Council, with unchanged assets', () => {

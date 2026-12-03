@@ -1056,3 +1056,12 @@ dialog.oc-modal:focus { outline: none; }
   .oc-ordered-row { flex-wrap: wrap; }
   .oc-row-controls { margin-left: auto; }
 }
+.oc-root-readonly .oc-input:disabled,
+.oc-root-readonly .oc-textarea:disabled {
+  color: var(--oc-muted);
+  background: var(--oc-muted-surface);
+  cursor: not-allowed;
+  opacity: .72;
+}
+.oc-root-readonly button:disabled { opacity: .48; cursor: not-allowed; }
+.oc-root-readonly > .oc-layer-compare { color: var(--oc-muted); }

@@ -151,7 +151,7 @@ test('R2 skills compare native folding: removals/additions/local changes block, 
   rejects(() => compile({ skills: ['a', '!a', 'a'] }, { skills_remove: [] }), 'ROOT_AGENT_OVERRIDES');
 });
 
-test('R1/R2 preview and recompiled operation reject before WAL, preserving source and target', () => {
+test('layered root authority allows reviewed preview while tampered operation rejects before WAL', () => {
   for (const [desired, root] of [
     [{ permission: { '*': 'deny' } }, { permission: { bash: 'allow' } }],
     [{ skills: ['find-code-simplifications'] }, { skills_remove: ['find-code-simplifications'] }],
@@ -159,13 +159,12 @@ test('R1/R2 preview and recompiled operation reject before WAL, preserving sourc
     const source = JSON.stringify({ agents: { oracle: desired } });
     const target = JSON.stringify({ agents: { oracle: root } });
     const blocked = fixture(target, source), snapshot = blocked.wb.snapshot();
-    rejects(blocked.preview, 'ROOT_AGENT_OVERRIDES');
-    assert.equal(blocked.wb.load('preview.json'), null);
+    assert.ok(blocked.preview().p.warnings.some(item => item.code === 'ROOT_AGENT_OVERRIDES'));
     assert.deepEqual(blocked.wb.snapshot(), snapshot);
     assert.equal(fs.readFileSync(blocked.file, 'utf8'), target);
     const f = fixture(target), before = f.wb.snapshot(), { request } = f.preview();
     const p = f.wb.read('preview.json'); p.text = source; p.sourceHash = hash(source); f.wb.put('preview.json', p);
-    rejects(() => f.wb.operation(request), 'ROOT_AGENT_OVERRIDES');
+    rejects(() => f.wb.operation(request), 'STALE_PREVIEW');
     assert.equal(f.wb.load(`operation-${request.operationId}.json`), null);
     assert.deepEqual(f.wb.snapshot(), before);
     assert.equal(fs.readFileSync(f.file, 'utf8'), target);
@@ -236,7 +235,8 @@ test('explicit native import flattens selected parent/child/root aliases and inh
   wb.importNative({ expectedRevision: 1, layerRevision: wb.snapshot().layers.revision, mutationId: 'mutation_import', confirm: true });
   assert.equal(wb.snapshot().draft.text, wb.snapshot().layers.lowerText); assert.equal(fs.readFileSync(file, 'utf8'), text);
   assert.equal(parse(wb.snapshot().draft.text).future, undefined);
-  assert.deepEqual(plain(parse(wb.snapshot().draft.text).agents.explorer), { ...plain(parse(defaults).agents.explorer), model: 'p/root', variant: 'high' });
+  assert.deepEqual(plain(parse(wb.snapshot().draft.text).agents.explorer), { ...plain(parse(defaults).agents.explorer), model: 'p/base', variant: 'high' });
+  assert.equal(wb.snapshot().layers.effective.config.agents.explorer.model, 'p/root');
   rejects(() => importNativeSource('{"preset":"missing","presets":{}}'), 'INVALID_NATIVE_TARGET');
 });
 
@@ -246,7 +246,7 @@ test('preview/private WAL never persist global credentials or candidate/diff; op
   const { wb, file, directory, preview } = fixture(target, defaults);
   const { p, request } = preview();
   const stored = wb.read('preview.json');
-  assert.equal(stored.format, 9); assert.equal(stored.text, defaults); assert.equal(stored.sourceHash, hash(defaults));
+  assert.equal(stored.format, 10); assert.equal(stored.text, defaults); assert.equal(stored.sourceHash, hash(defaults));
   assert.notEqual(stored.sourceHash, stored.candidateHash);
   assert.equal(JSON.stringify(p).includes(secret), false);
   assert.deepEqual(p.requiredConfirmations, []);
@@ -313,12 +313,12 @@ test('HTTP compiler errors are finite and operation rejection proves no WAL with
       headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify(body) });
     return { status: response.status, value: await response.json() };
   };
-  const blocked = await call('/workbench/preview', { revision: 1, mode: 'publish' });
-  assert.equal(blocked.status, 409); assert.equal(blocked.value.error.code, 'ROOT_AGENT_OVERRIDES');
-  assert.equal(JSON.stringify(blocked).includes('fixture/private-root-model'), false);
   const operation = await call('/workbench/operations', request);
   assert.equal(operation.value.error.code, 'CONFLICT');
   assert.deepEqual(operation.value.error.disposition, { operationStarted: false });
+  const allowed = await call('/workbench/preview', { revision: 1, mode: 'publish' });
+  assert.equal(allowed.status, 200); assert.ok(allowed.value.warnings.some(item => item.code === 'ROOT_AGENT_OVERRIDES'));
+  assert.equal(JSON.stringify(allowed).includes('fixture/private-root-model'), false);
   const active = '{"preset":"p","presets":{"p":{"agents":{"oracle":{"model":"p/m"}},"marketplace":{"agents":["private-vendor/private-tool"]}}}}';
   fs.writeFileSync(file, active);
   const before = wb.snapshot();
