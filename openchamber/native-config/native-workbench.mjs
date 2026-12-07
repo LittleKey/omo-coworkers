@@ -33,7 +33,9 @@ const checks = (settings, unresolved) => CHECKS.map(code => ({ code,
   status: code === 'recoveryClear' && unresolved || code === 'writeSwitch' && !settings.allowGlobalWrites ? 'failed' : 'passed' }));
 // What the service cannot prove from here stays a reminder: never reported as
 // verified, and never a reason to demand a human attestation.
-const warnings = (settings, behavior, targetText) => [
+const warnings = (settings, behavior, targetText, assets = []) => [
+  ...assets.filter(asset => asset.beforeHash !== null && asset.beforeHash !== asset.hash).map(asset => ({
+    code: 'OFFICIAL_PROMPT_OVERWRITE', message: `发布会覆盖官方提示资源 ${asset.path} 的现有内容。` })),
   ...(Object.keys(parse(targetText).agents ?? {}).length ? [{ code: 'ROOT_AGENT_OVERRIDES',
     message: '根级角色配置参与合并并优先生效；普通角色仅更新 preset，根级 agents 保持不变，根级覆盖的草稿值可能不影响运行态。权限与技能为合并声明，最终技能和模型还取决于运行上下文。' }] : []),
   { code: 'RUNTIME_BINDING_UNVERIFIED', message: '服务端无法验证运行中的 OpenCode 实例是否绑定当前目录；写入后需手动重载。' },
@@ -215,16 +217,17 @@ export class NativeWorkbench {
     const config = parse(text), assets = [], prompts = effectivePrompts(config);
     for (const source of this.promptResources.prompts) {
       const current = this.native.snapshot(source.path), name = path.basename(source.path, '.md');
-      if (current && current.hash !== hash(source.text)) fail('PERSONAL_CONTENT_BLOCKED');
+      const blocked = field => { throw Object.assign(new NativeError('PERSONAL_CONTENT_BLOCKED'), {
+        resource: source.path, ...(field ? { field: `agents.${name.replace(/_append$/, '')}.${field}` } : {}) }); };
       const opposite = name.endsWith('_append') ? name.slice(0, -7) : `${name}_append`;
       const append = name.endsWith('_append'), role = prompts[name.replace(/_append$/, '')];
-      if (role?.prompt !== undefined && (append || role.prompt !== source.text)) fail('PERSONAL_CONTENT_BLOCKED');
-      if (role?.appendPrompt !== undefined && (!append || role.appendPrompt !== source.text)) fail('PERSONAL_CONTENT_BLOCKED');
-      if (this.native.safe(`oh-my-opencode-slim/${opposite}.md`)) fail('PERSONAL_CONTENT_BLOCKED');
+      if (role?.prompt !== undefined && (append || role.prompt !== source.text)) blocked('prompt');
+      if (role?.appendPrompt !== undefined && (!append || role.appendPrompt !== source.text)) blocked('appendPrompt');
+      if (this.native.safe(`oh-my-opencode-slim/${opposite}.md`)) blocked();
       if (typeof config.preset === 'string') {
-        if (!/^[A-Za-z0-9_.-]{1,128}$/.test(config.preset) || ['.', '..'].includes(config.preset)) fail('PERSONAL_CONTENT_BLOCKED');
+        if (!/^[A-Za-z0-9_.-]{1,128}$/.test(config.preset) || ['.', '..'].includes(config.preset)) blocked();
         const scoped = this.native.snapshot(`oh-my-opencode-slim/${config.preset}/${name}.md`);
-        if (scoped && scoped.hash !== hash(source.text) || this.native.safe(`oh-my-opencode-slim/${config.preset}/${opposite}.md`)) fail('PERSONAL_CONTENT_BLOCKED');
+        if (scoped && scoped.hash !== hash(source.text) || this.native.safe(`oh-my-opencode-slim/${config.preset}/${opposite}.md`)) blocked();
       }
       assets.push({ path: source.path, hash: hash(source.text), beforeHash: current?.hash ?? null });
     }
@@ -378,7 +381,7 @@ export class NativeWorkbench {
       const results = checks(meta.settings, this.unresolvedOperations());
       const p = { format: PREVIEW_FORMAT, previewId: crypto.randomUUID(), revision: meta.revision, text, sourceHash: hash(text),
         candidateHash: hash(candidate.text), diffDigest: digest({ changes, assets, candidateHash: hash(candidate.text), settings: meta.settings }),
-        assets, settings: meta.settings, requiredConfirmations: [], checks: results, warnings: warnings(meta.settings, behavior, target.text),
+        assets, settings: meta.settings, requiredConfirmations: [], checks: results, warnings: warnings(meta.settings, behavior, target.text, assets),
         target: { path: target.path, relative: target.relative, targetId: target.targetId, rootId: target.rootId, snapshot: target.snapshot },
         beforeHash: hash(target.text), behaviorRevision: behavior.revision, expiresAt: this.now() + 86400000 };
       if (this.layerState(meta, rawText).layers.revision !== layered.layers.revision) fail('LAYER_REVISION_STALE');
@@ -428,17 +431,19 @@ export class NativeWorkbench {
         const results = checks(p.settings, this.unresolvedOperations());
         if (hash(candidate.text) !== p.candidateHash || digest(assets) !== digest(p.assets) ||
           digest({ changes, assets, candidateHash: hash(candidate.text), settings: p.settings }) !== p.diffDigest ||
-          digest(results) !== digest(p.checks) || digest(warnings(p.settings, behavior, target.text)) !== digest(p.warnings)) fail('STALE_PREVIEW');
+          digest(results) !== digest(p.checks) || digest(warnings(p.settings, behavior, target.text, assets)) !== digest(p.warnings)) fail('STALE_PREVIEW');
         const op = { format: 6, operationId: body.operationId, requestHash, revision: p.revision,
           state: 'pending', code: null, nativeHash: p.candidateHash, beforeHash: p.beforeHash,
           path: target.path, relative: target.relative, targetId: target.targetId, rootId: target.rootId, assets,
           guard: p.settings.claudeGuardEnabled, effects: effects(p.settings) };
         this.put(`operation-${op.operationId}.json`, op);
         try {
-          for (const asset of assets) if (asset.beforeHash === null) {
+          for (const asset of assets) if (asset.beforeHash !== asset.hash) {
             const source = this.promptResources.prompts.find(item => item.path === asset.path);
             if (!source || hash(source.text) !== asset.hash) fail('PAYLOAD_CHANGED');
-            this.native.atomic(asset.path, source.text, 0o600, null);
+            const snapshot = this.native.snapshot(asset.path);
+            if ((snapshot?.hash ?? null) !== asset.beforeHash) fail('CONFLICT');
+            this.native.atomic(asset.path, source.text, snapshot?.mode ?? 0o600, snapshot);
           }
           this.native.atomic(target.relative, candidate.text, target.snapshot?.mode ?? 0o600, target.snapshot);
           // The draft switch is the explicit setting and the preview listed the
@@ -466,7 +471,8 @@ export class NativeWorkbench {
       !Array.isArray(op.assets) || op.assets.length !== this.promptResources.prompts.length ||
       new Set(op.assets.map(asset => asset.path)).size !== op.assets.length || op.assets.some(asset =>
         !exact(asset, ['path', 'hash', 'beforeHash']) || !this.promptPaths.includes(asset.path) ||
-        !/^[a-f0-9]{64}$/.test(asset.hash) || ![null, asset.hash].includes(asset.beforeHash))) fail('RECOVERY_REQUIRED');
+        !/^[a-f0-9]{64}$/.test(asset.hash) || asset.beforeHash !== null &&
+          (typeof asset.beforeHash !== 'string' || !/^[a-f0-9]{64}$/.test(asset.beforeHash)))) fail('RECOVERY_REQUIRED');
     if (['pending', 'unknown'].includes(op.state)) {
       const target = this.target(), behavior = readBehaviorSettings({ root: this.root });
       const actual = hash(target.text);

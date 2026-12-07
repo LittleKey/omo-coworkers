@@ -212,11 +212,77 @@ test('partial asset/config failure reports unknown and third-value query conflic
   assert.equal(fs.readFileSync(file, 'utf8'), '{"third":true}');
 });
 
-test('personal/opposite immutable prompt assets block preview', () => {
+test('official root upgrades warn per resource and publish exact bodies without rewriting equal files', () => {
   const { wb, root } = fixture();
+  save(wb, minimal);
+  const sources = wb.promptResources.prompts;
+  for (const [i, source] of sources.entries()) {
+    const target = path.join(root, source.path);
+    fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
+    fs.writeFileSync(target, i === 0 ? source.text : `old official ${i}`, { mode: 0o600 });
+  }
+  const equal = wb.native.snapshot(sources[0].path), extra = path.join(root, 'oh-my-opencode-slim/custom.md');
+  fs.writeFileSync(extra, 'custom content', { mode: 0o600 });
+  const { p } = preview(wb);
+  const notices = p.warnings.filter(item => item.code === 'OFFICIAL_PROMPT_OVERWRITE');
+  assert.equal(notices.length, sources.length - 1);
+  for (const source of sources.slice(1)) assert.ok(notices.some(item => item.message.includes(source.path) && item.message.includes('覆盖')));
+  assert.deepEqual(preview(wb).p.warnings, p.warnings);
+  // A refreshed preview has a new identity; publish the latest reviewed record.
+  const latest = preview(wb);
+  assert.equal(wb.operation(latest.request).operation.state, 'applied');
+  for (const source of sources) assert.equal(fs.readFileSync(path.join(root, source.path), 'utf8'), source.text);
+  assert.deepEqual(wb.native.snapshot(sources[0].path), equal);
+  assert.equal(fs.readFileSync(extra, 'utf8'), 'custom content');
+  assert.equal(wb.read(`operation-${latest.request.operationId}.json`).assets[1].beforeHash, hash('old official 1'));
+});
+
+test('official root drift after preview refuses before WAL or writes', () => {
+  const { wb, root, file } = fixture(); save(wb, minimal);
   const source = wb.promptResources.prompts[0], target = path.join(root, source.path);
-  fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 }); fs.writeFileSync(target, 'personal', { mode: 0o600 });
-  rejects(() => preview(wb), 'PERSONAL_CONTENT_BLOCKED');
+  fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
+  fs.writeFileSync(target, 'old official', { mode: 0o600 });
+  const { request } = preview(wb);
+  fs.writeFileSync(target, 'changed after review');
+  rejects(() => wb.operation(request), 'STALE_PREVIEW');
+  assert.equal(wb.load(`operation-${request.operationId}.json`), null);
+  assert.equal(fs.readFileSync(target, 'utf8'), 'changed after review');
+  assert.equal(fs.readFileSync(file, 'utf8'), '{}');
+});
+
+test('upgraded official assets recover by observation only and validate beforeHash', () => {
+  for (const completed of [false, true]) {
+    const { wb, root, directory, file } = fixture(); save(wb, minimal);
+    const source = wb.promptResources.prompts[0], target = path.join(root, source.path);
+    fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
+    fs.writeFileSync(target, 'previous bundled body', { mode: 0o600 });
+    const { request } = preview(wb), atomic = wb.native.atomic.bind(wb.native);
+    wb.native.atomic = (name, ...args) => {
+      if (name.endsWith('.jsonc') && !completed) throw new Error('before config');
+      const result = atomic(name, ...args);
+      if (name.endsWith('.jsonc')) throw new Error('lost response');
+      return result;
+    };
+    assert.equal(wb.operation(request).operation.state, 'unknown');
+    const restarted = new NativeWorkbench({ root, directory });
+    restarted.native.atomic = () => { throw new Error('query must never write'); };
+    assert.equal(restarted.status(request.operationId).operation.state, completed ? 'applied' : 'unknown');
+    assert.equal(fs.readFileSync(target, 'utf8'), source.text);
+    if (!completed) assert.equal(fs.readFileSync(file, 'utf8'), '{}');
+    const journal = restarted.read(`operation-${request.operationId}.json`);
+    journal.assets[0].beforeHash = 'invalid'; restarted.put(`operation-${request.operationId}.json`, journal);
+    rejects(() => restarted.status(request.operationId), 'RECOVERY_REQUIRED');
+  }
+});
+
+test('opposite prompt assets remain blocked with canonical resource diagnostic', () => {
+  const { wb, root } = fixture(); save(wb, minimal);
+  const source = wb.promptResources.prompts[0], name = path.basename(source.path, '.md');
+  const opposite = name.endsWith('_append') ? name.slice(0, -7) : `${name}_append`;
+  const target = path.join(root, 'oh-my-opencode-slim', `${opposite}.md`);
+  fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
+  fs.writeFileSync(target, 'personal opposite', { mode: 0o600 });
+  assert.throws(() => preview(wb), error => error.code === 'PERSONAL_CONTENT_BLOCKED' && error.resource === source.path);
 });
 
 test('guard stays outside native text; enabling it is a listed reminder applied only when that preview is published', () => {

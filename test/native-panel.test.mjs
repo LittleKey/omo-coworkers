@@ -2,6 +2,52 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import {readFile} from "node:fs/promises"
 import {request,usablePreview,catalogPath} from "../openchamber/panel/model.js"
+import {harness,byClass,byTag,content,checksReply} from "./panel-harness.mjs"
+
+test("official prompt updates render warning badges and reminders without another confirmation",async()=>{
+  const path="prompts/oracle.md"
+  const warning=`将覆盖更新官方提示词：${path}`
+  const a=await harness({previewReply:body=>({ok:true,previewId:"official-update",revision:body.revision,diffDigest:"digest",expiresAt:Date.now()+60000,
+    changes:[],checks:checksReply(),requiredConfirmations:[],blockers:[],
+    target:{path:"/fixture/omo.json",targetId:"target"},writeTarget:{path:"/fixture/omo.json",targetId:"target"},
+    warnings:[{code:"OFFICIAL_PROMPT_OVERWRITE",message:warning}],
+    assets:[{path,hash:"new",beforeHash:"old"},{path:"prompts/missing.md",hash:"new",beforeHash:null},{path:"prompts/same.md",hash:"same",beforeHash:"same"}]})})
+  a.$("tab-settings").click()
+  a.$("preview-generate-btn").click()
+  await a.flush()
+  const badges=byClass(a.$("prompt-resource-list"),"oc-badge")
+  assert.deepEqual(badges.map(node=>[node.textContent,node.getAttribute("data-tone")]),[["将覆盖更新","warning"],["缺失待补齐","warning"],["已存在一致","success"]])
+  const warnings=byClass(a.$("publication-warnings"),"oc-row")
+  assert.equal(warnings.length,1)
+  assert.equal(warnings[0].getAttribute("data-warning"),"OFFICIAL_PROMPT_OVERWRITE")
+  assert.ok(content(warnings[0]).includes(warning))
+  assert.equal(byTag(a.$("publication-warnings"),"button").length,0)
+  assert.equal(byTag(a.$("confirmations-list"),"input").length,0)
+  assert.equal(a.$("global-toast-title").textContent,"")
+  assert.equal(Object.values(a.elements).some(node=>node.tagName==="DIALOG"&&node.open),false)
+  assert.equal(a.$("publish-exec-btn").disabled,false)
+})
+
+test("preview conflicts show resource and optional field as literal text and keep publication blocked",async()=>{
+  for(const field of [undefined,'agents.oracle.prompt<img src=x onerror=alert(1)>']){
+    const resource='prompts/<script>alert(1)</script>.md'
+    const a=await harness({previewReply:{ok:false,error:{code:"PERSONAL_CONTENT_BLOCKED",reason:"blocked",resource,...(field?{field}:{})}}})
+    a.$("tab-settings").click()
+    a.$("preview-generate-btn").click()
+    await a.flush()
+    const body=a.$("global-toast-body")
+    assert.equal(a.$("global-toast-title").textContent,"未完成 · PERSONAL_CONTENT_BLOCKED")
+    assert.match(body.textContent,/非官方定义内容存在修改冲突/)
+    assert.ok(body.textContent.includes(`资源：${resource}`))
+    if(field)assert.ok(body.textContent.includes(`字段：${field}`))
+    else assert.doesNotMatch(body.textContent,/字段：|undefined/)
+    assert.equal(body.children.length,0,"error context is assigned as textContent")
+    assert.match(body.textContent,/本页输入已保留/)
+    assert.equal(a.$("preview-state-badge").textContent,"PERSONAL_CONTENT_BLOCKED")
+    assert.equal(a.$("publish-exec-btn").disabled,true)
+    assert.equal(a.calls.filter(call=>call.path==="/workbench/operations").length,0)
+  }
+})
 
 test("only finite workbench routes cross the bridge; retired generic writers never do",async()=>{
   const calls=[],host={serviceRequest:async input=>{calls.push(input);return {status:200,body:'{"ok":true}'}}}

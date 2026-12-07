@@ -293,11 +293,13 @@ test('old whole-file preview and candidate-hash tampering reject before WAL; for
 
 test('compiled effective prompt checks still protect root aliases and selected scoped resources', () => {
   const { wb, preview, root } = fixture('{"agents":{"librarian":{"prompt":"personal root prompt"}}}');
-  rejects(preview, 'PERSONAL_CONTENT_BLOCKED');
+  assert.throws(preview, error => error.code === 'PERSONAL_CONTENT_BLOCKED' &&
+    error.resource === 'oh-my-opencode-slim/explorer_append.md' && error.field === 'agents.explorer.prompt');
   const other = fixture('{}', defaults);
   const file = path.join(other.root, 'oh-my-opencode-slim/omo-coworkers/oracle_append.md');
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 }); fs.writeFileSync(file, 'personal scoped content', { mode: 0o600 });
-  rejects(other.preview, 'PERSONAL_CONTENT_BLOCKED');
+  assert.throws(other.preview, error => error.code === 'PERSONAL_CONTENT_BLOCKED' &&
+    error.resource === 'oh-my-opencode-slim/oracle_append.md');
   assert.equal(wb.snapshot().capabilities.hotApply, false); assert.ok(root);
 });
 
@@ -319,6 +321,13 @@ test('HTTP compiler errors are finite and operation rejection proves no WAL with
   const allowed = await call('/workbench/preview', { revision: 1, mode: 'publish' });
   assert.equal(allowed.status, 200); assert.ok(allowed.value.warnings.some(item => item.code === 'ROOT_AGENT_OVERRIDES'));
   assert.equal(JSON.stringify(allowed).includes('fixture/private-root-model'), false);
+  fs.writeFileSync(file, '{"agents":{"librarian":{"prompt":"private custom body"}}}');
+  const personal = await call('/workbench/preview', { revision: 1, mode: 'publish' });
+  assert.equal(personal.status, 409);
+  assert.equal(personal.value.error.code, 'PERSONAL_CONTENT_BLOCKED');
+  assert.equal(personal.value.error.resource, 'oh-my-opencode-slim/explorer_append.md');
+  assert.equal(personal.value.error.field, 'agents.explorer.prompt');
+  assert.equal(JSON.stringify(personal).includes('private custom body'), false);
   const active = '{"preset":"p","presets":{"p":{"agents":{"oracle":{"model":"p/m"}},"marketplace":{"agents":["private-vendor/private-tool"]}}}}';
   fs.writeFileSync(file, active);
   const before = wb.snapshot();

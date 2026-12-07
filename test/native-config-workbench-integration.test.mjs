@@ -44,7 +44,9 @@ test('mocked fixed CLI → real service/models → panel opaque modelId', async 
 test('actual authenticated v5 HTTP source autosave → incremental preset preview → machine checks → readback', async () => {
   const root = directory(), dataDir = directory(), token = 'integration-token-16';
   const file = path.join(root, 'oh-my-opencode-slim.jsonc');
-  const before = '{"preset":"team.v1","presets":{"team.v1":{"oracle":{"model":"user/model"}}},"unmanaged":{"secret":"preserve"}}';
+  const unmanagedSecret = 'fixture-unprojected-unmanaged-secret-8d326f71';
+  const before = JSON.stringify({ preset: 'team.v1', presets: { 'team.v1': { oracle: { model: 'user/model' } } },
+    unmanaged: { secret: unmanagedSecret } });
   fs.writeFileSync(file, before, { mode: 0o600 });
   const catalog = { async get() { return { models: [], status: 'unbound' }; }, dispose() {} };
   const server = createService({ root, dataDir, token, catalog });
@@ -103,7 +105,7 @@ test('actual authenticated v5 HTTP source autosave → incremental preset previe
     const native = parse(fs.readFileSync(file, 'utf8'));
     for (const key of ['claudeGuardEnabled', 'vibeguardEnabled', 'staleReasoningEnabled']) assert.equal(JSON.stringify(native).includes(key), false);
     assert.equal(native.presets['omo-coworkers'].agents.oracle.model, 'magpie/agy-cli/model/with/slashes');
-    assert.equal(native.unmanaged.secret, 'preserve');
+    assert.equal(native.unmanaged.secret, unmanagedSecret);
     assert.equal(native.presets['team.v1'].oracle.model, 'user/model');
     assert.equal(hash(fs.readFileSync(file,'utf8')), preview.candidateHash);
     assert.ok(native.presets['omo-coworkers'].agents['document-writer'].description);
@@ -112,6 +114,12 @@ test('actual authenticated v5 HTTP source autosave → incremental preset previe
     assert.equal(final.revision, 1);
     assert.equal(final.capabilities.restore, false);
     assert.equal(final.published.operationId, 'integration_operation');
-    assert.equal(JSON.stringify(final).includes('preserve'), false);
+    // Bundled routing text legitimately contains “preserve”; check the exact
+    // unmanaged fixture secret across every response field, including layer text.
+    assert.equal(JSON.stringify(final).includes(unmanagedSecret), false);
+    for (const projected of [parse(final.draft.text), final.layers.global.config,
+      final.layers.presetBase.config, final.layers.effective.config]) {
+      assert.equal(Object.hasOwn(projected, 'unmanaged'), false);
+    }
   } finally { await new Promise(resolve => server.close(resolve)); }
 });

@@ -203,7 +203,7 @@ const messages = {
   ROOT_AGENT_OVERRIDES: '根配置保持优先；preset 修改会保留，受覆盖字段不会改变实际生效值。',
   INVALID_NATIVE_TARGET: '目标或合成后的配置无效；请人工核对目标配置，未执行自动修复。',
   STALE_PREVIEW: '预览已过期或发布格式已更新；请重新预览。旧操作只能查询结果。',
-  PERSONAL_CONTENT_BLOCKED: '提示词资源含个人内容保护拦截；请核对服务端指出的资源。',
+  PERSONAL_CONTENT_BLOCKED: '非官方定义内容存在修改冲突；请核对相关资源或字段后重试。',
   READ_ONLY: '当前为只读模式，未执行发布写入。',
   RECOVERY_REQUIRED: '目标需要恢复处理；未执行自动重试。',
 }
@@ -231,7 +231,10 @@ function call(method, path, body) {
 function error(e) {
   const code = /^[A-Z_]+$/.test(e?.code || '') ? e.code : 'REQUEST_FAILED'
   const message = messages[e?.code] || e?.message || '无法读取本地服务'
-  toast('error', `未完成 · ${code}`, `${message}本页输入已保留。`)
+  const context = [['resource', '资源'], ['field', '字段']]
+    .filter(([key]) => typeof e?.[key] === 'string' && e[key])
+    .map(([key, label]) => `${label}：${e[key]}`).join('；')
+  toast('error', `未完成 · ${code}`, `${message}${context ? ` ${context}。` : ''}本页输入已保留。`)
   return code
 }
 function toast(tone, title, body, actions = []) {
@@ -1044,8 +1047,8 @@ function renderPreviewAll() {
   if (!preview) list.append(h(document, 'div', { text: '尚未生成发布预览。' }))
   else if (!preview.assets?.length) list.append(h(document, 'div', { text: '无独立提示词资源变更。' }))
   for (const asset of preview?.assets || []) {
-    const state = asset.beforeHash === null ? '缺失待补齐' : asset.beforeHash === asset.hash ? '已存在一致' : '状态以服务端预览为准'
-    list.append(h(document, 'div', { class: 'oc-row' }, h(document, 'span', { class: 'mono oc-small', text: asset.path }), badge(document, state, asset.beforeHash === null ? 'warning' : asset.beforeHash === asset.hash ? 'success' : 'info'), h(document, 'span', { class: 'oc-small oc-muted', text: asset.hash })))
+    const state = asset.beforeHash === null ? '缺失待补齐' : asset.beforeHash === asset.hash ? '已存在一致' : '将覆盖更新'
+    list.append(h(document, 'div', { class: 'oc-row' }, h(document, 'span', { class: 'mono oc-small', text: asset.path }), badge(document, state, asset.beforeHash === null ? 'warning' : asset.beforeHash === asset.hash ? 'success' : 'warning'), h(document, 'span', { class: 'oc-small oc-muted', text: asset.hash })))
   }
   renderPreviewState()
 }
