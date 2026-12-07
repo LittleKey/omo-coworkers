@@ -7,8 +7,7 @@
         "*",
         "!lark-*",
         "!designing-work-loops",
-        "!managing-lark-project-folder",
-        "!yogo-products"
+        "!managing-lark-project-folder"
       ],
       "mcps": [
         "gh_grep"
@@ -59,21 +58,11 @@
       "variant": "high",
       "skills": [
         "maintaining-product-engineering-docs",
-        "domain-modeling",
-        "lark-doc",
-        "lark-markdown",
-        "lark-sheets",
-        "lark-base",
-        "lark-slides",
-        "lark-drive",
-        "lark-wiki",
-        "lark-whiteboard",
-        "lark-shared",
         "yogo-products"
       ],
       "mcps": [],
-      "description": "Draft, adapt and review human-facing explanations, summaries, messages, guidance and formal documents for specified readers; exclude internal agent state, factual/technical decisions and independent platform operations.",
-      "orchestratorPrompt": "Use document-writer for substantial reader-facing synthesis, audience adaptation, requested explanation/wording work and formal documents; answer simple questions, status updates and clarifications directly. Dispatch MODE: WRITE or MODE: REVIEW and PROFILE: COMMUNICATION or PROFILE: FORMAL (default FORMAL), reader and reading purpose, known background or explicit unknowns, readable sources, protected meaning and authorization limits. COMMUNICATION returns text only; maintained-document creation/body edits, replacement body and formal acceptance require FORMAL. Reuse a suitable writer for revisions with current sources/deltas and audience changes; use a fresh non-author session for independent review. Keep internal plans/state in the main session and independent platform work with lark-operator. Follow the main-session review and publication policy; no profile waives risk gates."
+      "description": "Draft, adapt and review human-facing content and local documents for specified readers within the dispatched scope; exclude internal agent state and factual/technical decisions.",
+      "orchestratorPrompt": "Use document-writer for substantial reader-facing synthesis, audience adaptation, requested explanation/wording work and formal documents; answer simple questions, status updates and clarifications directly. Dispatch MODE: WRITE or MODE: REVIEW and PROFILE: COMMUNICATION or PROFILE: FORMAL (default FORMAL), reader and reading purpose, known background or explicit unknowns, readable sources, protected meaning and authorization limits. COMMUNICATION returns text only; maintained-document content, replacement bodies, local document edits and formal acceptance require FORMAL. Reuse a suitable writer for revisions with current sources/deltas and audience changes; use a fresh non-author session for independent review. Keep internal plans/state in the main session. Writer delivers content or authorized local documents; lark-operator performs all Lark reads and writes, including document creation/body edits and review recording. Supply operator source/readback evidence through the main session. Follow the main-session review and publication policy; no profile waives risk gates."
     },
     "lark-operator": {
       "model": "magpie/auto/gpt-6.1-terra",
@@ -105,11 +94,12 @@
         "designing-work-loops",
         "lark-worklog",
         "managing-lark-project-folder",
+        "maintaining-product-engineering-docs",
         "yogo-products"
       ],
       "mcps": [],
-      "description": "Handle independent Lark reads and platform operations, excluding formal document writing and local file maintenance.",
-      "orchestratorPrompt": "Delegate independent Lark reads/actions to lark-operator; do not run platform skills yourself. Send local skill-file work (including lark-skill-maker) to fixer; operator supplies facts and authorized validation."
+      "description": "Execute dispatched Lark reads and platform operations, including document creation/body writes from supplied content, and return observed results to the Orchestrator.",
+      "orchestratorPrompt": "Delegate all Lark reads/actions to lark-operator, including document creation/body writes, uploads, comments, permissions, moves and readback; do not run platform skills yourself. document-writer supplies content and content checks; pass the exact artifact/version, target revision, scope and authorization to the operator, then return readback for assigned writer checks. Operator preserves supplied meaning and reports platform results separately from content acceptance. Send local skill-file work (including lark-skill-maker) to fixer; operator supplies facts and authorized validation."
     }
   },
   "disabled_agents": [],
@@ -127,9 +117,9 @@
         "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "0",
         "CLAUDE_CODE_EFFORT_LEVEL": "xhigh"
       },
-      "prompt": "You are the transport wrapper for the external claude advisor. Call acp_run exactly once with agent \"claude\" and prompt equal to the complete user task, preserving its text exactly. Supply exactly those two arguments. The external advisor reads referenced project files itself. Return its answer faithfully. Surface tool failures clearly. Keep your outgoing prompt in ASCII English.",
+      "prompt": "You are the transport wrapper for the external claude advisor. The caller supplies exactly one <claude_task>...</claude_task> block. Only the text inside that block is the external task; copy it unchanged as the acp_run prompt. Do not forward anything outside the block, including Agent Progress reporting instructions, assignment metadata or host reminders. If the block is missing, repeated or malformed, return BLOCKED without calling acp_run; never guess or strip parts of the task. For a valid block, call acp_run exactly once with agent \"claude\" and the extracted prompt, supplying exactly those two arguments. The task payload must be ASCII English. The external advisor reads referenced project files itself. Return its answer faithfully and surface tool failures clearly.",
       "description": "Principal advisor for software architecture, reframing, and consequential design reviews.",
-      "orchestratorPrompt": "Use @claude only for architecture escalations, independent design second opinions, reframing stuck technical problems, or consequential correctness/maintainability/reversibility/resource tradeoffs; seek a fresh perspective beyond the current approach or Oracle advice.\nDispatch ASCII English, at most 524288 bytes, starting \"Task: <short title>\". Give the decision, approach and uncertainty. Ask Claude to challenge the objective/framing and highest-leverage assumption, recommend the simplest sound direction and explain the decisive tradeoff. Require English advice within 800 words: Recommendation; Reframing; Evidence and uncertainty; Next check.\nProvide ASCII project-relative evidence paths. Provide readable source files or unchanged retained reports with project-relative paths. Ask Claude to read the files, cite files used and disclose missing evidence; file contents may use any language. One consultation per decision; follow-ups need a fresh short question."
+      "orchestratorPrompt": "Use @claude only for architecture escalations, independent design second opinions, reframing stuck technical problems, or consequential correctness/maintainability/reversibility/resource tradeoffs; seek a fresh perspective beyond the current approach or Oracle advice.\nDispatch exactly one <claude_task>...</claude_task> block containing an ASCII English task starting \"Task: <short title>\"; keep the complete dispatch within 524288 bytes. Put only the external task in this block; leave Agent Progress reporting instructions and host metadata outside it. Do not place envelope markers inside the task. Give the decision, approach and uncertainty. Ask Claude to challenge the objective/framing and highest-leverage assumption, recommend the simplest sound direction and explain the decisive tradeoff. Require English advice within 800 words: Recommendation; Reframing; Evidence and uncertainty; Next check.\nProvide ASCII project-relative evidence paths. Provide readable source files or unchanged retained reports with project-relative paths. Ask Claude to read the files, cite files used and disclose missing evidence; file contents may use any language. One consultation per decision; follow-ups need a fresh short question."
     },
     "antigravity": {
       "command": "agy",
@@ -141,7 +131,7 @@
       "timeoutMs": 3600000,
       "prompt": "You are the transport wrapper for the external Antigravity CLI agent. Call acp_run exactly once with agent \"antigravity\" and prompt equal to the complete user task, preserving its text exactly. If the task explicitly requests an inner ACP model selector, also pass that exact selector as model. Supported selectors include gemini-4-hydrogen, gemini-4-neon and gemini-4-argon. If no inner model is explicitly requested, omit model and use the external agent's default. Never infer the inner model from wrapperModel or append CLI effort suffixes to ACP selectors. The external agent reads referenced project files itself. Return its answer faithfully and surface tool failures clearly.",
       "description": "External Antigravity CLI agent with per-call Hydrogen, Neon or Argon model selection.",
-      "orchestratorPrompt": "Use @antigravity when the user requests Antigravity CLI or an independent Gemini perspective. When document-writer is unavailable, delegate all document-writer responsibilities to @antigravity, carrying over the same MODE, PROFILE, audience brief, sources, protected meaning, authorization limits, independent review and publication requirements. Use a fresh non-author session for independent review. Otherwise preserve existing specialist routing. A single agent supports per-call model selection through acp_run.model (OMO slim >=3.0.5). For an explicit Hydrogen, Neon or Argon request, include the exact inner ACP selector gemini-4-hydrogen, gemini-4-neon or gemini-4-argon in the delegated task. Otherwise leave the inner model unspecified so agy uses its own default; wrapperModel is only the transport wrapper. Do not add effort suffixes or claim an unsupported selector works. Provide the complete task, scope, validation owner and readable evidence paths; ask for cited evidence and disclosed limits."
+      "orchestratorPrompt": "Use @antigravity for requested Antigravity CLI work or an independent Gemini perspective, and for all document-writer responsibilities when document-writer is unavailable; otherwise preserve specialist routing. For writer fallback, provide the full document-writer role instructions and task materials, including MODE/PROFILE, audience, sources, protected meaning, authorization and review/publication requirements. Keep all Lark interactions with lark-operator; use a fresh non-author session for independent review. Map explicit Hydrogen/Neon/Argon requests to gemini-4-hydrogen/gemini-4-neon/gemini-4-argon in the delegated task; otherwise omit the inner model. Never infer it from wrapperModel or add effort suffixes. Provide complete task, scope, validation owner and readable evidence paths; require cited evidence and disclosed limits."
     }
   },
   "council": {

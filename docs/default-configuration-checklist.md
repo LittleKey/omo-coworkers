@@ -22,7 +22,7 @@
 | `M06` | `observer` | 普通角色 | `magpie/auto/gpt-6.1-terra` | `medium` | `disabled_agents: []` 下新草稿默认启用；未实测该模型视觉输入 |
 | `M07` | `council` | 普通角色 | `magpie/auto/gpt-6.1-sol` | `xhigh` | 与 `council.presets.default` 席位映射独立 |
 | `M09` | `document-writer` | 普通角色 | `magpie/auto/gemini-4-hydrogen` | `high` | 对应单一源提示词 `document-writer.md` |
-| `M10` | `lark-operator` | 普通角色 | `magpie/auto/glm-5.3-flash` | `max` | 承担独立飞书平台操作 |
+| `M10` | `lark-operator` | 普通角色 | `magpie/auto/glm-5.3-flash` | `max` | 承担全部飞书交互，包括按指定正文创建/写入文档及回读 |
 | `M11` | `claude` | ACP 代理（包装层） | `wrapperModel`: `magpie/auto/gpt-6.1-terra` | **原生不支持** | 见第 2 节原生隔离说明 |
 | `M12` | `antigravity` | ACP 代理（包装层） | `wrapperModel`: `magpie/auto/gpt-6.1-terra` | **原生不支持** | 见第 2 节原生隔离说明 |
 
@@ -58,13 +58,13 @@
 
 | 编号 | 目标安装路径 | 仓库源文件 | SHA-256 | 关键约束摘要 |
 |---|---|---|---|---|
-| `P01` | `oh-my-opencode-slim/orchestrator_append.md` | [`openchamber/native-config/prompts/orchestrator_append.md`](../openchamber/native-config/prompts/orchestrator_append.md) | `6e597a5ff764bce909772a82ad3f4588a4e228613e6ee18e10d18002653edd08` | 规范任务交接、证据/版本传递、`bcp_save` 边界、1 初审 + 最多 2 复审、高风险独立 Oracle 门控及 `rg`/`-uu`/`\|\| true` |
+| `P01` | `oh-my-opencode-slim/orchestrator_append.md` | [`openchamber/native-config/prompts/orchestrator_append.md`](../openchamber/native-config/prompts/orchestrator_append.md) | `09ebc1c2ca61bec3d78da4f765841b5a67ac6e63722830f8242b4067da81ba7e` | 规范任务交接、证据/版本传递、`bcp_save` 边界、1 初审 + 最多 2 复审、高风险独立 Oracle 门控及 `rg`/`-uu`/`\|\| true`；飞书交接绑定精确正文版本、目标修订、授权与回读；分工与角色身份隔离由 orchestrator 管理；writer 派发存储无关的内容工作，不传平台操作知识，保留业务主题与必要引用中的平台名 |
 | `P02` | `oh-my-opencode-slim/oracle_append.md` | [`openchamber/native-config/prompts/oracle_append.md`](../openchamber/native-config/prompts/oracle_append.md) | `3e8387bf74dcbdefbb259e573f611b7876ee18cc4be2932263cc97427801df27` | 规定独立评审 `PASS`/`REJECT`/`BLOCKED`（裁决不等于执行或发布授权）；纯表达交 `document-writer`，保留语义/风险判断 |
 | `P03` | `oh-my-opencode-slim/explorer_append.md` | [`openchamber/native-config/prompts/explorer_append.md`](../openchamber/native-config/prompts/explorer_append.md) | `c6d4e92a0552809f7dc6721b0a119765a55d1d9b6070c5cafa4d84093567d173` | 有界调查、区分观察与推断、披露搜索边界与精确位置 |
 | `P04` | `oh-my-opencode-slim/designer_append.md` | [`openchamber/native-config/prompts/designer_append.md`](../openchamber/native-config/prompts/designer_append.md) | `fb9ec7703bcfb6edf01a906bae40b8d33c0e2b521fe74dfca54846c738b5dc9c` | 遵循既有设计约束、目标受众界面文案、未检视图像不声明视觉结果 |
 | `P05` | `oh-my-opencode-slim/fixer_append.md` | [`openchamber/native-config/prompts/fixer_append.md`](../openchamber/native-config/prompts/fixer_append.md) | `7a0e0126b772351048d6f587cc43a88ffe65ceec85d15a255a51c0c18d30a477` | 优先专用 Grep/Glob；shell 中使用 `rg`/`-uu`/`\|\| true` |
-| `P06` | `oh-my-opencode-slim/document-writer.md` | [`openchamber/plugin/roles/document-writer.md`](../openchamber/plugin/roles/document-writer.md) | `36ef44de293053e5fbeb743851d63ba5c9965a85c78147e2b40dacc50f71fd9d` | **单一源**：规定 `MODE: WRITE/REVIEW`、`PROFILE: COMMUNICATION/FORMAL`、受众简报、只读/非作者复审与 Oracle/发布门控 |
-| `P07` | `oh-my-opencode-slim/lark-operator.md` | [`openchamber/native-config/prompts/lark-operator.md`](../openchamber/native-config/prompts/lark-operator.md) | `b6e2bee850cf8ff2a5d9ab6ebea03f6c1695aae34eda6beea6aac11f88b31abb` | 独立飞书读取与平台操作（排除正式文档写作与本地代码/配置修改）、授权/有界监听与状态先查询原则 |
+| `P06` | `oh-my-opencode-slim/document-writer.md` | [`openchamber/plugin/roles/document-writer.md`](../openchamber/plugin/roles/document-writer.md) | `fca1a42719d4588354826c29849778e1fca11f30adc4c4a1da8bed08b3827adf` | **单一源**：按 orchestrator 分派负责内容与授权本地文档，不接收平台操作知识；规定 `MODE: WRITE/REVIEW`、`PROFILE: COMMUNICATION/FORMAL`、受众简报、只读/非作者复审与 Oracle/发布门控；FORMAL 本地交付/审查目标仍需 SHA-256，外部版本目标接受精确修订及绑定该修订的可读快照，不强制哈希 |
+| `P07` | `oh-my-opencode-slim/lark-operator.md` | [`openchamber/native-config/prompts/lark-operator.md`](../openchamber/native-config/prompts/lark-operator.md) | `480e4cb5cdc6621f499ade2700aec562603b003059f99d36b487b98ea3a83fd6` | 按 orchestrator 分派执行全部飞书交互，包括按指定正文创建/写入文档及回读，不擅改业务含义，不感知另一角色；排除本地代码/配置修改，保留授权/有界监听与状态先查询原则 |
 
 ---
 
@@ -74,16 +74,16 @@
 
 | 编号 | 原生 JSON 路径 | 约束与行为概要 |
 |---|---|---|
-| `R01` | `agents.document-writer.description` | 面向指定读者起草、适配与审校说明、摘要、消息、指南与正式文档；排除内部代理状态、技术决策与独立平台操作 |
-| `R02` | `agents.document-writer.orchestratorPrompt` | 规定派发时机（简单问答直答，实质读者合成/正式文档再派发）、必传 `MODE`/`PROFILE`/受众/目的/来源/边界及非作者独立评审分工 |
-| `R03` | `agents.lark-operator.description` | 处理独立飞书读取与平台操作，排除正式文档写作与本地文件维护 |
-| `R04` | `agents.lark-operator.orchestratorPrompt` | 独立飞书操作交 `lark-operator`，本地 Skill 文件（含 `lark-skill-maker`）工作交 `fixer` |
+| `R01` | `agents.document-writer.description` | 面向指定读者在派发范围内起草、适配与审校内容及本地文档；排除内部代理状态与技术决策 |
+| `R02` | `agents.document-writer.orchestratorPrompt` | 规定派发时机（简单问答直答，实质读者合成/正式文档再派发）、必传 `MODE`/`PROFILE`/受众/目的/来源/边界及非作者独立评审分工；交付内容或授权本地文档，经主会话获取 operator 来源与回读证据 |
+| `R03` | `agents.lark-operator.description` | 执行派发的飞书读取与平台操作，包括按指定内容创建/写入文档，并向 orchestrator 返回实测结果 |
+| `R04` | `agents.lark-operator.orchestratorPrompt` | 全部飞书操作交 `lark-operator`；主会话传递精确正文产物/版本、目标修订、范围与授权，回读交 writer 检查；operator 保留业务含义并区分平台验证与内容验收，本地 Skill 文件（含 `lark-skill-maker`）工作交 `fixer` |
 | `R05` | `acpAgents.antigravity.description` | 支持按次选择 Hydrogen、Neon 或 Argon 模型的外部 Antigravity CLI 代理 |
 | `R06` | `acpAgents.antigravity.prompt` | 包装层提示词：精确调用一次 `acp_run`（`agent="antigravity"`，`prompt` 原文透传），仅显式要求时传入 `model`，不从 `wrapperModel` 推断 |
-| `R07` | `acpAgents.antigravity.orchestratorPrompt` | 仅在请求 Antigravity CLI 或独立 Gemini 视角时使用 `@antigravity`；说明 `acp_run.model` 与 `wrapperModel` 边界 |
+| `R07` | `acpAgents.antigravity.orchestratorPrompt` | 请求 Antigravity CLI/独立 Gemini 视角或 writer 不可用时使用；fallback 接管 writer 完整职责并接收完整角色指令与任务材料，飞书仍交 operator；精确传递 `gemini-4-hydrogen`/`gemini-4-neon`/`gemini-4-argon` selector，未指定则省略内部模型使用外部默认，不从 `wrapperModel` 推断或追加 effort 后缀；不重复版本碎片与模型能力说明 |
 | `R08` | `acpAgents.claude.description` | 软件架构、问题重构（reframing）与关键设计评审首席顾问 |
-| `R09` | `acpAgents.claude.prompt` | 包装层提示词：精确调用一次 `acp_run`（`agent="claude"`，`prompt` 原文透传），严格两参数、ASCII 英文出站并忠实返回答案与失败 |
-| `R10` | `acpAgents.claude.orchestratorPrompt` | 仅用于架构升级、独立设计二审或关键权衡；规定 ASCII 英文派发（`<= 524288` 字节、`"Task: <short title>"`）、800 词四段英文输出与 ASCII 项目相对路径 |
+| `R09` | `acpAgents.claude.prompt` | 包装层提示词：仅将唯一 `<claude_task>...</claude_task>` 区块内文本原样作为 `prompt`，精确调用一次 `acp_run`（`agent="claude"`），严格两参数、ASCII 英文出站并忠实返回答案与失败；区块缺失、重复或格式错误时返回 BLOCKED 且不调用；不转发区块外 Agent Progress、分配及宿主元数据 |
+| `R10` | `acpAgents.claude.orchestratorPrompt` | 仅用于架构升级、独立设计二审或关键权衡；外部任务放入唯一 `<claude_task>...</claude_task>` 区块，Agent Progress 与宿主元数据放区块外，任务内不放封套标记；规定 ASCII 英文任务（`"Task: <short title>"`）、完整派发 `<= 524288` 字节、800 词四段英文输出与 ASCII 项目相对路径 |
 
 ---
 
@@ -93,15 +93,15 @@
 
 | 编号 | 配置路径 | 确认默认值 |
 |---|---|---|
-| `S01` | `agents.orchestrator` | `skills`: `["*", "!lark-*", "!designing-work-loops", "!managing-lark-project-folder", "!yogo-products"]` · `mcps`: `["gh_grep"]` |
+| `S01` | `agents.orchestrator` | `skills`: `["*", "!lark-*", "!designing-work-loops", "!managing-lark-project-folder"]` · `mcps`: `["gh_grep"]` |
 | `S02` | `agents.oracle` | `skills`: `["find-code-simplifications"]` · `mcps`: `[]` |
 | `S03` | `agents.explorer` | `skills`: `[]` · `mcps`: `[]` |
 | `S04` | `agents.designer` | `skills`: `[]` · `mcps`: `[]` |
 | `S05` | `agents.fixer` | `skills`: `["use-modern-go"]` · `mcps`: `[]` |
 | `S06` | `agents.observer` | `skills`: `[]` · `mcps`: `[]` |
 | `S07` | `agents.council` | `skills`: `[]` · `mcps`: `[]` |
-| `S09` | `agents.document-writer` | `skills`: `["maintaining-product-engineering-docs", "domain-modeling", "lark-doc", "lark-markdown", "lark-sheets", "lark-base", "lark-slides", "lark-drive", "lark-wiki", "lark-whiteboard", "lark-shared", "yogo-products"]` · `mcps`: `[]` |
-| `S10` | `agents.lark-operator` | `skills`: 24 项 `lark-*` + `designing-work-loops` + `managing-lark-project-folder` + `yogo-products`（共 27 项） · `mcps`: `[]` |
+| `S09` | `agents.document-writer` | `skills`: `["maintaining-product-engineering-docs", "yogo-products"]` · `mcps`: `[]` |
+| `S10` | `agents.lark-operator` | `skills`: 24 项 `lark-*` + `designing-work-loops` + `managing-lark-project-folder` + `maintaining-product-engineering-docs` + `yogo-products`（共 28 项） · `mcps`: `[]` |
 | `K01` | `council.default_preset` | `"default"` |
 | `K02` | `council.presets.default["gpt-6-astra"]` | `model`: `"magpie/auto/gpt-6-astra"`, `variant`: `"xhigh"` |
 | `K03` | `council.presets.default["gemini-4-neon"]` | `model`: `"magpie/auto/gemini-4-neon"`, `variant`: `"high"` |
