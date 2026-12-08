@@ -1,4 +1,6 @@
-# 安装、私有草稿与受管 Preset 增量发布操作指南（`9.6.2`）
+# 安装、私有草稿与受管 Preset 增量发布操作指南（`9.6.3`）
+
+`9.6.3` 将默认 Claude ACP 启动命令改为 `env -u BILLION_CONTEXT_PROXY -u BILI_PROVIDER_REWRITES claude-agent-acp`，避免继承 OpenCode 的 bili 宿主路由变量而跳过 Claude 自身的代理启动。保留本机 Claude 的 bili hooks、MCP 与受管 API 地址；需要 `PATH` 中存在支持 `-u` 的 `env` 及 `claude-agent-acp`。扩展升级后，在工作台预览并发布默认 `command` / `args` 的变化，再开启新的 ACP 会话；升级本身不改写已有全局配置。
 
 `9.6.2` 更新 7 份官方清单根路径提示词（`oh-my-opencode-slim/*.md`）的发布同步策略：一致文件保持不变、缺失文件创建，内容不同时预览逐项发出 `OFFICIAL_PROMPT_OVERWRITE` 提醒并在界面标为 `将覆盖更新`（无需额外确认），仅在显式发布时覆盖更新，无关自定义文件不受影响；非官方定义内容冲突（冲突的内联 `prompt`/`appendPrompt`、同名反向 `_append`/非 `_append` 文件或选中预设子目录提示词资源）仍以 `409 PERSONAL_CONTENT_BLOCKED` 阻断，并返回规范 `resource` 及可选 `field`。
 

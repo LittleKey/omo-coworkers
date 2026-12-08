@@ -38,7 +38,7 @@
 
 | 代理 | 字段路径 | 默认值 | 边界与说明 |
 |---|---|---|---|
-| `claude` | `command` / `args` / `cwd` | `"claude-agent-acp"` / `[]` / 省略 | 便携命令名依赖本机 `PATH`；省略 `cwd` 时由外部运行使用会话目录 |
+| `claude` | `command` / `args` / `cwd` | `"env"` / `["-u", "BILLION_CONTEXT_PROXY", "-u", "BILI_PROVIDER_REWRITES", "claude-agent-acp"]` / 省略 | 依赖本机 `PATH` 中支持 `-u` 的 `env` 与 `claude-agent-acp`；移除继承的 bili 宿主路由变量，让 Claude 的 bili hook 管理自己的代理；省略 `cwd` 时使用会话目录 |
 | `claude` | `wrapperModel` | `"magpie/auto/gpt-6.1-terra"` | 仅包装层模型 |
 | `claude` | `permissionMode` / `timeoutMs` | `"ask"` / `3600000` | 外部权限询问确认；60 分钟超时 |
 | `claude` | `env.ANTHROPIC_MODEL` | `"claude-opus-5-5"` | 默认外部 Claude 模型名（便携配置，端点支持未独立验证） |

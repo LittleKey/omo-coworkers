@@ -36,7 +36,7 @@ test('native default has complete ordinary roles and approved critical invariant
 
 test('ACP defaults contain only portable native connection, bounded env and exact managed prompts', () => {
   assert.deepEqual(Object.keys(config.acpAgents), ['claude', 'antigravity']);
-  for (const [id, command, args] of [['claude', 'claude-agent-acp', []], ['antigravity', 'agy', ['acp']]]) {
+  for (const [id, command, args] of [['claude', 'env', ['-u', 'BILLION_CONTEXT_PROXY', '-u', 'BILI_PROVIDER_REWRITES', 'claude-agent-acp']], ['antigravity', 'agy', ['acp']]]) {
     const expected = { command, args, wrapperModel: 'magpie/auto/gpt-6.1-terra',
       permissionMode: 'ask', timeoutMs: 3600000, ...(id === 'claude' ? { env } : {}) };
     for (const key of ['prompt', 'description', 'orchestratorPrompt']) {
@@ -45,6 +45,36 @@ test('ACP defaults contain only portable native connection, bounded env and exac
       expected[key] = config.acpAgents[id][key];
     }
     assert.deepEqual(config.acpAgents[id], expected);
+  }
+});
+
+test('Claude ACP launch removes inherited bili routing while preserving its configured env', () => {
+  const fixtureBase = path.join(base, '../../.opencode/work/acp-env-isolation');
+  fs.mkdirSync(fixtureBase, { recursive: true });
+  const root = fs.mkdtempSync(path.join(fixtureBase, 'launch-'));
+  try {
+    fs.writeFileSync(path.join(root, 'claude-agent-acp'), `#!${process.execPath}
+console.log(JSON.stringify({
+  proxyPresent: Object.hasOwn(process.env, 'BILLION_CONTEXT_PROXY'),
+  rewritesPresent: Object.hasOwn(process.env, 'BILI_PROVIDER_REWRITES'),
+  env: Object.fromEntries(${JSON.stringify(Object.keys(env))}.map(key => [key, process.env[key]])),
+  args: process.argv.slice(2)
+}));
+`, { mode: 0o700 });
+    const claude = config.acpAgents.claude;
+    // OMO merges its live process.env with the configured env before spawning ACP.
+    const inherited = { ...process.env, PATH: root + path.delimiter + process.env.PATH,
+      BILLION_CONTEXT_PROXY: 'http://127.0.0.1:18788', BILI_PROVIDER_REWRITES: '' };
+    const result = spawnSync(claude.command, claude.args, {
+      env: { ...inherited, ...claude.env }, encoding: 'utf8', timeout: 10000
+    });
+    assert.equal(result.error, undefined);
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout), { proxyPresent: false, rewritesPresent: false, env, args: [] });
+    assert.equal(inherited.BILLION_CONTEXT_PROXY, 'http://127.0.0.1:18788');
+    assert.equal(inherited.BILI_PROVIDER_REWRITES, '');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
   }
 });
 

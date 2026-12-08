@@ -1,6 +1,6 @@
 {
   "name": "omo-coworkers-openchamber-plugin",
-  "version": "9.6.2",
+  "version": "9.6.3",
   "private": true,
   "type": "module",
   "exports": "./index.mjs"

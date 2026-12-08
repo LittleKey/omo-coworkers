@@ -105,8 +105,14 @@
   "disabled_agents": [],
   "acpAgents": {
     "claude": {
-      "command": "claude-agent-acp",
-      "args": [],
+      "command": "env",
+      "args": [
+        "-u",
+        "BILLION_CONTEXT_PROXY",
+        "-u",
+        "BILI_PROVIDER_REWRITES",
+        "claude-agent-acp"
+      ],
       "wrapperModel": "magpie/auto/gpt-6.1-terra",
       "permissionMode": "ask",
       "timeoutMs": 3600000,
