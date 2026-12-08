@@ -38,7 +38,7 @@ test("root extension cold-loads offline without node_modules; optional installed
       assert.equal(folder, join(target, "openchamber/plugin"))
       const nested = JSON.parse(await fs.readFile(join(folder, "package.json"), "utf8"))
       assert.equal(nested.type, "module")
-      assert.equal(pkg.version, "9.6.3")
+      assert.equal(pkg.version, "9.6.4")
       assert.equal(nested.version, pkg.version)
       assert.equal(pkg.openchamber.engines.openchamber, ">=2.8.0")
       assert.equal(pkg.openchamber.contributes.panel.entry, "openchamber/panel/index.html")
@@ -85,7 +85,9 @@ test("root extension cold-loads offline without node_modules; optional installed
           assert.deepEqual(config, {agents:{personal:true}});
           if (handler) {
             await handler({tool:"acp_run",input:{agent:"claude",prompt:"Read evidence."}});
-            await assert.rejects(() => handler({tool:"acp_run",input:{agent:"claude",prompt:"Read.",cwd:"/elsewhere"}}));
+            await handler({tool:"acp_run",input:{agent:"claude",prompt:"Read.",cwd:"/elsewhere"}});
+            await assert.rejects(() => handler({tool:"acp_run",input:{agent:"claude",prompt:"Read.",cwd:"relative"}}));
+            await assert.rejects(() => handler({tool:"acp_run",input:{agent:"claude",prompt:"Read.",cwd:"/elsewhere",model:"override"}}));
           }
         `], { env, cwd: root, encoding: "utf8" })
         assert.equal(result.status, 0, `writer=${writerEnabled}, guard=${enabled}: ${result.stderr || result.error}`)

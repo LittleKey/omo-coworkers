@@ -48,6 +48,33 @@ test('ACP defaults contain only portable native connection, bounded env and exac
   }
 });
 
+test('Claude policy preserves task transport, explicit cwd metadata and usage boundaries', () => {
+  const { prompt, description, orchestratorPrompt } = config.acpAgents.claude;
+  assert.match(description, /focused implementation; delegates bulk execution to conserve usage/);
+  for (const text of [prompt, orchestratorPrompt]) {
+    assert.match(text, /<claude_task>/);
+    assert.match(text, /<claude_cwd>/);
+    assert.match(text, /524288/);
+    assert.match(text, /ASCII English/);
+    assert.match(text, /complete prompt for ASCII/);
+    assert.doesNotMatch(text, /800 words|Principal advisor|only for architecture|exactly those two arguments/);
+  }
+  for (const phrase of ['copy it unchanged', 'preserving the complete instructions and their order',
+    'never into the task prompt', 'omit cwd to inherit the session directory', 'exactly once',
+    'missing, repeated, empty or malformed', 'Agent Progress', 'changed files, checks and limitations']) {
+    assert.ok(prompt.includes(phrase), phrase);
+  }
+  for (const phrase of ['architecture, debugging, code changes and verification', 'bulk mechanical edits',
+    'repetitive searches', 'large test runs', 'routine migrations', 'when suitable tools are available',
+    'otherwise return concrete execution steps to the caller', 'Small necessary reads/edits/focused checks remain allowed',
+    'Do not assume subagent tools exist', 'permissionMode remains ask', 'explicitly authorized']) {
+    assert.ok(orchestratorPrompt.includes(phrase), phrase);
+  }
+  // Static policy invariants only: this does not simulate an LLM parsing envelopes.
+  assert.ok(orchestratorPrompt.includes('REQUIRED: Include this execution preference inside every <claude_task> payload: Focus on decisions, targeted investigation and critical changes; avoid bulk low-level mechanical work; delegate bounded execution if suitable tools are available, otherwise return concrete steps to the caller; necessary small reads, edits and focused checks are allowed.'));
+  assert.ok(orchestratorPrompt.includes('The caller must include this preference when constructing the task; the wrapper must not append to or rewrite the payload.'));
+});
+
 test('Claude ACP launch removes inherited bili routing while preserving its configured env', () => {
   const fixtureBase = path.join(base, '../../.opencode/work/acp-env-isolation');
   fs.mkdirSync(fixtureBase, { recursive: true });

@@ -1,4 +1,4 @@
-# Claude advisor: ownership and current-project guard
+# Claude collaborator: ownership and dispatch guard
 
 `claude-advisor` plugin ownership and Settings enablement (`claudeGuardEnabled` in
 `.omo-coworkers/behavior.json`, loaded by `openchamber/plugin/index.mjs`) live in
@@ -8,10 +8,26 @@ managed by `omo-coworkers` rather than `dotfiles/opencode/`. The companion
 documents the strict source convention of setting `acpAgents.claude.permissionMode: "reject"`
 with no fixed `cwd` (note that `omo-coworkers` built-in defaults ship with portable
 `permissionMode: "ask"` unless edited in the workbench). OMO resolves the working
-directory as `args.cwd ?? config.cwd ?? ctx.directory`. This guard accepts only
-`{agent, prompt}` for Claude `acp_run`, so callers cannot override the directory:
-each consultation inherits the current session's project, including when switching
-projects. The root OMO template need not acquire an `acpAgents` block.
+directory as `args.cwd ?? config.cwd ?? ctx.directory`. This guard accepts
+`{agent, prompt, optional cwd}` for Claude `acp_run`. With no configured or explicit
+cwd, each task inherits the session directory. Callers may supply one optional
+`<claude_cwd>absolute target directory</claude_cwd>` block outside the unique
+`<claude_task>...</claude_task>` block; the wrapper forwards that path only as cwd,
+never as task text, and never infers cwd from evidence paths. Unicode and spaces
+are allowed in native `acp_run.cwd` paths; the outer `<claude_cwd>` block must use
+an ASCII path because delegation checks the complete prompt for ASCII. Empty,
+relative and control-character paths are rejected.
+The ACP adapter checks directory existence. Model, timeout and other extra keys
+remain rejected. The root OMO template need not acquire an `acpAgents` block.
+
+Claude may analyze, implement, debug and verify as the task requires. To conserve
+usage, focus it on decisions, targeted investigation and critical changes; avoid
+bulk mechanical edits, repetitive searches, large test runs and routine migrations.
+Delegate bounded execution when suitable tools exist; otherwise return concrete
+execution steps to the caller. Small necessary reads, edits and focused checks
+remain allowed. The task is unchanged ASCII English within 512 KiB; referenced
+files may use any language. Answers have no fixed sections or word limit.
+The caller must include these execution preferences inside every `<claude_task>` payload so external Claude receives them; the wrapper must not append to or rewrite the task.
 
 Claude can normally read files within that project, including hidden `.opencode`
 evidence such as `.opencode/bcp/exports/`. This relies on existing Claude access,
@@ -23,8 +39,10 @@ evidence must be reported rather than bypassed.
 wrapper's OpenCode permission policy and does not revoke operations Claude
 already allows. In particular, a read-only consultation request is **not a
 read-only sandbox**: existing shell or editing permissions remain effective.
-Access outside the project requires separate authorization; none is configured
-here.
+An explicit cwd is working-directory metadata, not authorization or a sandbox.
+The portable default remains `permissionMode: "ask"`; this guard neither changes
+permissions nor writes Claude settings or directory allowlists. External commits
+or publishing require explicit authorization.
 
 Keep the configuration free of a fixed `cwd`, auto-approval, external-cache
 directory allowlists, and invented `allowedTools`/`add-dir` arguments. The ACP

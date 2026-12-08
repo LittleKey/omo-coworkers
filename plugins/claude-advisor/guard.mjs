@@ -10,13 +10,15 @@
 //      prompt <= 524288 bytes (512 KiB), description <= 160 bytes.
 //   2. acp_run with args.agent === "claude": args.prompt gets the same ASCII
 //      and 524288-byte rules, and the call may carry exactly the keys
-//      {agent, prompt}; anything else (cwd, timeout_ms, ...) is rejected.
+//      {agent, prompt, optional cwd}; other keys (model, timeout_ms, ...) are rejected.
 //
 // The predicate THROWS on violation (blocking execution in both generations)
 // and returns normally on pass-through. Error messages stay ASCII and never
 // echo the rejected content. Deliberately out of scope: file/board content
 // checks, language detection, task<->acp_run consistency checks, persisted
 // state, retries/transliteration. Node builtins only; no third-party deps.
+
+import { isAbsolute } from "node:path"
 
 const PRINTABLE_ASCII = /^[\x09\x0A\x0D\x20-\x7E]+$/
 const PROMPT_MAX_BYTES = 524288
@@ -58,10 +60,16 @@ export function assertClaudeDispatchAllowed(tool, args) {
 
   if (tool === "acp_run" && args.agent === "claude") {
     for (const key of Object.keys(args)) {
-      if (key !== "agent" && key !== "prompt") {
-        reject(`acp_run for claude accepts only the "agent" and "prompt" parameters; "${key}" is not allowed.`)
+      if (key !== "agent" && key !== "prompt" && key !== "cwd") {
+        reject('acp_run for claude accepts only "agent", "prompt" and optional "cwd" parameters.')
       }
     }
     checkAsciiField(args.prompt, "acp_run prompt", PROMPT_MAX_BYTES)
+    if (Object.hasOwn(args, "cwd") && (
+      typeof args.cwd !== "string" || args.cwd.trim() === "" ||
+      !isAbsolute(args.cwd) || /[\x00-\x1F\x7F-\x9F]/u.test(args.cwd)
+    )) {
+      reject("acp_run cwd must be a non-empty absolute path without control characters.")
+    }
   }
 }

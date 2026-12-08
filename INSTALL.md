@@ -1,4 +1,6 @@
-# 安装、私有草稿与受管 Preset 增量发布操作指南（`9.6.3`）
+# 安装、私有草稿与受管 Preset 增量发布操作指南（`9.6.4`）
+
+`9.6.4` 允许 Claude 按任务分析、实现、调试及验证，优先高价值判断与关键改动，避免亲自批量机械执行以节省用量；有合适工具则委派，否则将具体执行步骤交回调用者。默认继承会话目录，支持任务区块外显式 `<claude_cwd>` ASCII 绝对路径（委派入口检查完整 prompt 的 ASCII；原生独立 cwd 字段仍接受 Unicode）；cwd 仅为工作目录，非授权或沙箱，默认 `ask` 与 ASCII/512 KiB 任务护栏不变。升级本身不改写已有全局配置。
 
 `9.6.3` 将默认 Claude ACP 启动命令改为 `env -u BILLION_CONTEXT_PROXY -u BILI_PROVIDER_REWRITES claude-agent-acp`，避免继承 OpenCode 的 bili 宿主路由变量而跳过 Claude 自身的代理启动。保留本机 Claude 的 bili hooks、MCP 与受管 API 地址；需要 `PATH` 中存在支持 `-u` 的 `env` 及 `claude-agent-acp`。扩展升级后，在工作台预览并发布默认 `command` / `args` 的变化，再开启新的 ACP 会话；升级本身不改写已有全局配置。
 

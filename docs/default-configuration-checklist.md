@@ -38,7 +38,7 @@
 
 | 代理 | 字段路径 | 默认值 | 边界与说明 |
 |---|---|---|---|
-| `claude` | `command` / `args` / `cwd` | `"env"` / `["-u", "BILLION_CONTEXT_PROXY", "-u", "BILI_PROVIDER_REWRITES", "claude-agent-acp"]` / 省略 | 依赖本机 `PATH` 中支持 `-u` 的 `env` 与 `claude-agent-acp`；移除继承的 bili 宿主路由变量，让 Claude 的 bili hook 管理自己的代理；省略 `cwd` 时使用会话目录 |
+| `claude` | `command` / `args` / `cwd` | `"env"` / `["-u", "BILLION_CONTEXT_PROXY", "-u", "BILI_PROVIDER_REWRITES", "claude-agent-acp"]` / 省略 | 依赖本机 `PATH` 中支持 `-u` 的 `env` 与 `claude-agent-acp`；移除继承的 bili 宿主路由变量，让 Claude 的 bili hook 管理自己的代理；默认继承会话目录（已有配置 cwd 仍按适配器优先级生效），调用者可用任务区块外唯一 `<claude_cwd>` 显式指定 ASCII 绝对路径（完整委派 prompt 受 ASCII 检查，原生独立 cwd 字段可含 Unicode）；不从证据路径推断，cwd 非授权或沙箱，默认 ask 不变 |
 | `claude` | `wrapperModel` | `"magpie/auto/gpt-6.1-terra"` | 仅包装层模型 |
 | `claude` | `permissionMode` / `timeoutMs` | `"ask"` / `3600000` | 外部权限询问确认；60 分钟超时 |
 | `claude` | `env.ANTHROPIC_MODEL` | `"claude-opus-5-5"` | 默认外部 Claude 模型名（便携配置，端点支持未独立验证） |
@@ -81,9 +81,11 @@
 | `R05` | `acpAgents.antigravity.description` | 支持按次选择 Hydrogen、Neon 或 Argon 模型的外部 Antigravity CLI 代理 |
 | `R06` | `acpAgents.antigravity.prompt` | 包装层提示词：精确调用一次 `acp_run`（`agent="antigravity"`，`prompt` 原文透传），仅显式要求时传入 `model`，不从 `wrapperModel` 推断 |
 | `R07` | `acpAgents.antigravity.orchestratorPrompt` | 请求 Antigravity CLI/独立 Gemini 视角或 writer 不可用时使用，接管 writer 全部职责；不可用仅指显式停用或重试一次后仍有 provider 错误，证据缺失、任务拒绝及评审拒绝不触发 fallback；重试或交接前检查部分工作及未知写入结果，只续做剩余工作；精确传递 `gemini-4-hydrogen`/`gemini-4-neon`/`gemini-4-argon` selector，未指定则省略内部模型使用外部默认，不从 `wrapperModel` 推断或追加 effort 后缀；提供完整任务、范围、验证负责人及可读证据路径，要求引用证据并披露限制 |
-| `R08` | `acpAgents.claude.description` | 软件架构、问题重构（reframing）与关键设计评审首席顾问 |
-| `R09` | `acpAgents.claude.prompt` | 包装层提示词：仅将唯一 `<claude_task>...</claude_task>` 区块内文本原样作为 `prompt`，精确调用一次 `acp_run`（`agent="claude"`），严格两参数、ASCII 英文出站并忠实返回答案与失败；区块缺失、重复或格式错误时返回 BLOCKED 且不调用；不转发区块外 Agent Progress、分配及宿主元数据 |
-| `R10` | `acpAgents.claude.orchestratorPrompt` | 仅用于架构升级、独立设计二审或关键权衡；外部任务放入唯一 `<claude_task>...</claude_task>` 区块，Agent Progress 与宿主元数据放区块外，任务内不放封套标记；规定 ASCII 英文任务（`"Task: <short title>"`）、完整派发 `<= 524288` 字节、800 词四段英文输出与 ASCII 项目相对路径 |
+| `R08` | `acpAgents.claude.description` | 架构、调试与聚焦实现的高级协作者；委派批量执行以节省用量 |
+| `R09` | `acpAgents.claude.prompt` | 包装层提示词：唯一 `<claude_task>...</claude_task>` 正文完整原样且保持指令顺序传为 prompt，精确调用一次 acp_run；可选任务区块外唯一 `<claude_cwd>` 绝对路径仅传 cwd，省略则继承会话目录，不猜路径；拒绝缺失、重复、空或畸形 task 及重复、空、畸形或非绝对 cwd；ASCII 英文任务上限 512 KiB，外层 cwd 路径须 ASCII，原生独立 cwd 字段可含 Unicode；不转发区块外 Agent Progress、分配及宿主元数据；忠实返回答案、变更文件、检查、限制和失败，无固定章节或字数 |
+| `R10` | `acpAgents.claude.orchestratorPrompt` | 按任务分析、实现、调试及验证，自选授权范围内工具；聚焦判断、定向调查及关键实现，避免批量机械改写、重复搜索、大套检查和常规迁移；有合适工具则委派，否则给调用者具体执行步骤，不假定子 agent 存在；允许必要小规模读改及定向检查；唯一 ASCII 英文 task 以 `Task:` 开头，完整派发 <= 524288 字节，可选区块外显式 cwd；读取证据并引用文件、披露限制，内容文件可任意语言；外部提交或发布须明确授权 |
+
+调用者必须在每个 `<claude_task>` 正文中写入上述执行偏好（聚焦判断、定向调查及关键改动，避免大量底层机械工作；有合适工具则委派，否则交回具体步骤；允许必要小规模读改及定向检查），确保外部 Claude 收到；wrapper 不追加或改写任务。
 
 ---
 

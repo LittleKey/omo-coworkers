@@ -89,10 +89,34 @@ test("checkpoint 2: acp_run with exactly {agent, prompt} is accepted", async () 
   await run("acp_run", { agent: "claude", prompt: "Read .opencode/bcp/exports/evidence.json." })
 })
 
-test("checkpoint 2: extra parameters (cwd, timeout_ms) are rejected", async () => {
-  await expectReject("acp_run", { agent: "claude", prompt: "ok", cwd: "/tmp" })
-  await expectReject("acp_run", { agent: "claude", prompt: "Read evidence.", cwd: "/another/project" })
+test("checkpoint 2: extra parameters are rejected", async () => {
   await expectReject("acp_run", { agent: "claude", prompt: "ok", timeout_ms: 60000 })
+  await expectReject("acp_run", { agent: "claude", prompt: "ok", model: "override" })
+})
+
+test("both hooks accept optional absolute cwd and reject invalid cwd without mutating input", async () => {
+  let handler
+  await claudeAdvisorV2.setup({ tool: { hook: async (_name, cb) => { handler = cb } } })
+  for (const invoke of [args => run("acp_run", args), input => handler({ tool: "acp_run", input })]) {
+    for (const cwd of [null, "/another/project", "/项目/with spaces"]) {
+      const args = Object.freeze({ agent: "claude", prompt: "Read evidence.", ...(cwd === null ? {} : { cwd }) })
+      const original = structuredClone(args)
+      await invoke(args)
+      assert.deepEqual(args, original)
+    }
+    for (const cwd of [undefined, null, 1, "", " ", "relative", "~/project", "/bad\npath", "/bad\u0000path", "/bad\u007fpath", "/bad\u0085path"]) {
+      const args = Object.freeze({ agent: "claude", prompt: "Read evidence.", cwd })
+      const original = structuredClone(args)
+      await assert.rejects(() => invoke(args), /cwd must be a non-empty absolute path without control characters/)
+      assert.deepEqual(args, original)
+    }
+    for (const extra of [{ model: "override" }, { timeout_ms: 1 }, { unexpected: true }]) {
+      const args = Object.freeze({ agent: "claude", prompt: "Read evidence.", cwd: "/project", ...extra })
+      const original = structuredClone(args)
+      await assert.rejects(() => invoke(args), /accepts only/)
+      assert.deepEqual(args, original)
+    }
+  }
 })
 
 test("checkpoint 2: non-ASCII and over-cap acp_run prompts are rejected", async () => {

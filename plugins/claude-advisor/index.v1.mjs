@@ -10,7 +10,8 @@
 //      prompt <= 524288 bytes (512 KiB), description <= 160 bytes.
 //   2. acp_run with args.agent === "claude": args.prompt gets the same ASCII
 //      and 524288-byte rules, and the call may carry exactly the keys
-//      {agent, prompt}; anything else (cwd, timeout_ms, ...) is rejected.
+//      {agent, prompt, optional cwd}; cwd must be an absolute path without
+//      control characters. Other keys (model, timeout_ms, ...) are rejected.
 //
 // Node builtins only; no absolute filesystem paths; no third-party deps.
 
