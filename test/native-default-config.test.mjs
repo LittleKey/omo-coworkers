@@ -61,18 +61,25 @@ test('Claude policy preserves task transport, explicit cwd metadata and usage bo
   }
   for (const phrase of ['copy it unchanged', 'preserving the complete instructions and their order',
     'never into the task prompt', 'omit cwd to inherit the session directory', 'exactly once',
-    'missing, repeated, empty or malformed', 'Agent Progress', 'changed files, checks and limitations']) {
+    'missing, repeated, empty or malformed', 'Agent Progress', "Return Claude's response unchanged"]) {
     assert.ok(prompt.includes(phrase), phrase);
   }
   for (const phrase of ['architecture, debugging, code changes and verification', 'bulk mechanical edits',
     'repetitive searches', 'large test runs', 'routine migrations', 'when suitable tools are available',
-    'otherwise return concrete execution steps to the caller', 'Small necessary reads/edits/focused checks remain allowed',
+    'otherwise leave bulk execution to the caller', 'Small necessary reads/edits/focused checks remain allowed',
     'Do not assume subagent tools exist', 'permissionMode remains ask', 'explicitly authorized']) {
     assert.ok(orchestratorPrompt.includes(phrase), phrase);
   }
   // Static policy invariants only: this does not simulate an LLM parsing envelopes.
-  assert.ok(orchestratorPrompt.includes('REQUIRED: Include this execution preference inside every <claude_task> payload: Focus on decisions, targeted investigation and critical changes; avoid bulk low-level mechanical work; delegate bounded execution if suitable tools are available, otherwise return concrete steps to the caller; necessary small reads, edits and focused checks are allowed.'));
+  assert.ok(orchestratorPrompt.includes('REQUIRED: Include this execution preference inside every <claude_task> payload: Focus on decisions, targeted investigation and critical changes; avoid bulk low-level mechanical work; delegate bounded execution if suitable tools are available, otherwise leave bulk execution to the caller; necessary small reads, edits and focused checks are allowed.'));
   assert.ok(orchestratorPrompt.includes('The caller must include this preference when constructing the task; the wrapper must not append to or rewrite the payload.'));
+  for (const text of [prompt, orchestratorPrompt]) {
+    assert.match(text, /Do not prescribe Claude's response language, format, length or content/);
+    assert.doesNotMatch(text, /requested output|cite files used|disclose missing evidence|including changed files|return concrete (?:execution )?steps/);
+  }
+  assert.ok(prompt.includes('Use English for all messages you send to Claude.'));
+  assert.ok(prompt.includes('This requirement applies to you, the wrapperModel, not to Claude or its responses.'));
+  assert.ok(prompt.includes('without translating, summarizing, reformatting or adding content'));
 });
 
 test('Claude ACP launch removes inherited bili routing while preserving its configured env', () => {

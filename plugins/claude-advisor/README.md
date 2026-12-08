@@ -23,17 +23,19 @@ remain rejected. The root OMO template need not acquire an `acpAgents` block.
 Claude may analyze, implement, debug and verify as the task requires. To conserve
 usage, focus it on decisions, targeted investigation and critical changes; avoid
 bulk mechanical edits, repetitive searches, large test runs and routine migrations.
-Delegate bounded execution when suitable tools exist; otherwise return concrete
-execution steps to the caller. Small necessary reads, edits and focused checks
+Delegate bounded execution when suitable tools exist; otherwise leave bulk
+execution to the caller. Small necessary reads, edits and focused checks
 remain allowed. The task is unchanged ASCII English within 512 KiB; referenced
-files may use any language. Answers have no fixed sections or word limit.
+files may use any language. English-only outbound communication is a requirement
+on the caller and wrapperModel, not on Claude. Neither prescribes Claude's response
+language, format, length or content. The wrapper returns Claude's response unchanged,
+without translation, summarization, reformatting or additions.
 The caller must include these execution preferences inside every `<claude_task>` payload so external Claude receives them; the wrapper must not append to or rewrite the task.
 
 Claude can normally read files within that project, including hidden `.opencode`
 evidence such as `.opencode/bcp/exports/`. This relies on existing Claude access,
 not a new blanket read grant. Explicit deny rules, sensitive-file protections,
-and symlinks pointing outside the project can still prevent access. Missing
-evidence must be reported rather than bypassed.
+and symlinks pointing outside the project can still prevent access.
 
 `reject` rejects additional ACP permission requests; it is not the transport
 wrapper's OpenCode permission policy and does not revoke operations Claude
