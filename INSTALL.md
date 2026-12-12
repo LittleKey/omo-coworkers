@@ -1,4 +1,6 @@
-# 安装、私有草稿与受管 Preset 增量发布操作指南（`9.6.6`）
+# 安装、私有草稿与受管 Preset 增量发布操作指南（`9.6.7`）
+
+`9.6.7` 将默认 Council 收敛为 `astra`（`magpie/auto/gpt-6.3-astra#xhigh`）与 `opus`（`claude-agent/opus#xhigh`，Claude Agent SDK）；Oracle 默认改为 `magpie/auto/gpt-6.3-astra#xhigh`，document-writer 默认改为 `antigravity/gemini-4-hydrogen#high`。通过 `disabled_agents: ["claude", "antigravity"]` 默认关闭两个 ACP 入口并保留其定义。升级后需在工作台采用所需默认值、预览并发布，再重载并开启新会话；升级本身不改写已有草稿或全局配置。
 
 `9.6.6` 精简 Antigravity 常驻指引，要求每次转派 document-writer 工作（含续作）携带完整有效角色提示词与当前任务上下文；包装层缺少角色提示词时停止调用，并原样透传完整任务。升级后在工作台预览并发布 Antigravity 提示词变化，再重载并开启新会话；升级本身不改写已有全局配置。
 

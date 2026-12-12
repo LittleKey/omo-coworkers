@@ -14,7 +14,7 @@
       ]
     },
     "oracle": {
-      "model": "magpie/auto/gpt-6-astra",
+      "model": "magpie/auto/gpt-6.3-astra",
       "variant": "xhigh",
       "skills": [
         "find-code-simplifications"
@@ -54,7 +54,7 @@
       "mcps": []
     },
     "document-writer": {
-      "model": "magpie/auto/gemini-4-hydrogen",
+      "model": "antigravity/gemini-4-hydrogen",
       "variant": "high",
       "skills": [
         "maintaining-product-engineering-docs",
@@ -102,7 +102,10 @@
       "orchestratorPrompt": "Delegate all Lark reads/actions to lark-operator, including document creation/body writes, uploads, comments, permissions, moves and readback; do not run platform skills yourself. document-writer supplies content and content checks; pass the exact artifact/version, target revision, scope and authorization to the operator, then return readback for assigned writer checks. Operator preserves supplied meaning and reports platform results separately from content acceptance. Send local skill-file work (including lark-skill-maker) to fixer; operator supplies facts and authorized validation."
     }
   },
-  "disabled_agents": [],
+  "disabled_agents": [
+    "claude",
+    "antigravity"
+  ],
   "acpAgents": {
     "claude": {
       "command": "env",
@@ -144,13 +147,13 @@
     "default_preset": "default",
     "presets": {
       "default": {
-        "gpt-6-astra": {
-          "model": "magpie/auto/gpt-6-astra",
+        "astra": {
+          "model": "magpie/auto/gpt-6.3-astra",
           "variant": "xhigh"
         },
-        "gemini-4-neon": {
-          "model": "magpie/auto/gemini-4-neon",
-          "variant": "high"
+        "opus": {
+          "model": "claude-agent/opus",
+          "variant": "xhigh"
         }
       }
     }

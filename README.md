@@ -10,7 +10,7 @@
 
 `omo-coworkers` 是面向 OpenChamber（`>=2.8.0`，Node `>=20`）的配置工作台扩展，用于在面板中维护个人 `oh-my-opencode-slim` 原生配置。普通角色按 **`defaults < selected preset < explicit draft overrides`** 维护可编辑 preset 草稿，再独立叠加根级 `agents` 展示有效声明；其他受支持配置按 **`defaults < supported global < explicit draft overrides`** 维护。默认配置补齐缺省字段，旧版未分层草稿保留原文并需显式采用或继承后才可发布。发布时编译为受管 `preset` 并按各作用域增量更新全局配置；扩展包含响应式面板（`角色` / `设置`）、宿主侧配置服务（`runtime: "host"`）、OpenCode 可选插件加载器与随包技能。
 
-- **唯一默认配置源**：[openchamber/native-config/defaults/oh-my-opencode-slim.json](openchamber/native-config/defaults/oh-my-opencode-slim.json)（内置 9 个普通角色、`disabled_agents: []`、2 个便携 ACP 代理含 `claude` 五项便携 `env`、`council.presets.default` 双席位映射 `gpt-6-astra` 与 `gemini-4-neon` 及角色描述/路由字段）。
+- **唯一默认配置源**：[openchamber/native-config/defaults/oh-my-opencode-slim.json](openchamber/native-config/defaults/oh-my-opencode-slim.json)（内置 9 个普通角色，Oracle 为 `magpie/auto/gpt-6.3-astra#xhigh`，document-writer 为 `antigravity/gemini-4-hydrogen#high`；`disabled_agents: ["claude", "antigravity"]` 默认关闭两个 ACP 入口，保留其便携定义含 `claude` 五项便携 `env`；`council.presets.default` 仅保留 `astra`（`magpie/auto/gpt-6.3-astra#xhigh`）与 `opus`（`claude-agent/opus#xhigh`），模型与等级使用原生 `model` / `variant` 字段）。
 - **扩展私有草稿**：保存于 `$OPENCHAMBER_SERVICE_DATA_DIR/native-v1/`（`0700`/`0600`），保存有效平铺原文及分层来源元数据（未分层旧草稿采用前会先私有备份为 `legacy-draft-backup.jsonc`）。
 - **全局写入目标**：默认配置根（`$XDG_CONFIG_HOME/opencode` 或 `~/.config/opencode`）下的 `oh-my-opencode-slim.jsonc`（优先）或 `oh-my-opencode-slim.json`。
 

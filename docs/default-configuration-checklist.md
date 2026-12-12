@@ -2,7 +2,7 @@
 
 既有 `9.2.1` 基线的历史记录中，发布恢复修复已通过独立审查及沙箱协议验证（离线全套 204 项中 203 项通过、0 失败、1 项可选检查跳过），随后移除默认通用 `councillor` 并通过默认配置定向测试 4/4。`9.3.0` 包含可选插件迁移（收编 `vibeguard`、`stale-reasoning` 与 `claude-advisor` 及其三项 Settings 开关），已完成独立 Oracle 三类 scoped 复审 `PASS`（初审 F1 SSE 溢出 `REJECT` 修复后关闭）、36 文件受限离线全套（308 项中 307 通过、0 失败、1 跳过可选 Playwright）及离线打包检查通过（dry-run），**未安装、未清理旧部署或验证运行态**；既有私有草稿与全局配置未随此调整自动改写。
 
-> - **唯一默认配置数据源**：[`openchamber/native-config/defaults/oh-my-opencode-slim.json`](../openchamber/native-config/defaults/oh-my-opencode-slim.json)（独立平铺默认配置，整合 9 个普通角色模型/等级/技能/MCP、2 个便携 ACP 代理含 `claude` 五项便携 `env`、`disabled_agents: []`、`council.presets.default` 双席位映射及角色描述/路由字段；发布时由 [`openchamber/native-config/native-preset.mjs`](../openchamber/native-config/native-preset.mjs) 编译入受管 `presets["omo-coworkers"]` 并增量合并显式根配置）。
+> - **唯一默认配置数据源**：[`openchamber/native-config/defaults/oh-my-opencode-slim.json`](../openchamber/native-config/defaults/oh-my-opencode-slim.json)（独立平铺默认配置，整合 9 个普通角色模型/等级/技能/MCP、2 个便携 ACP 代理含 `claude` 五项便携 `env`、`disabled_agents: ["claude", "antigravity"]`、`council.presets.default` 的 `astra` / `opus` 双席位映射及角色描述/路由字段；发布时由 [`openchamber/native-config/native-preset.mjs`](../openchamber/native-config/native-preset.mjs) 编译入受管 `presets["omo-coworkers"]` 并增量合并显式根配置）。
 > - **独立官方提示词资产与外部行为设置**：7 份官方提示词文件由 [`openchamber/native-config/manifest.json`](../openchamber/native-config/manifest.json)（`version = "7.0.0"`，仅包含 `format`、`version`、`compatibility` 与 `prompts`）管理；三项可选插件开关（`claudeGuardEnabled`、`vibeguardEnabled`、`staleReasoningEnabled`）与固定 `writerTransformEnabled: false` 独立写入 `.omo-coworkers/behavior.json`（`version: 2`，兼容读取 `version: 1`），不写入原生 OMO JSON。
 > - **状态与未验证声明**：上述 `204/203` 独立审查与内存浏览器验证为 **`9.2.1` 基线迁移前历史记录**，不冒认为本次新开关的浏览器验证。`9.3.0` 包含可选插件迁移且未改动默认 JSON，已完成独立 Oracle 三类 scoped 复审 `PASS`、36 文件离线受限全套（`.opencode/work/optional-plugin-migration/final/suite-20261201T085830/summary.json`，`308` 中 `307` 通过、`0` 失败、`1` 跳过可选 `WORKBENCH_PLAYWRIGHT`，新开关界面仅执行静态与定向夹具检查）及离线打包检查通过（dry-run）；真实宿主磁盘持久性、实际安装、旧独立插件目录清理/切换、CLI/远端模型、`claude-agent-acp`/`agy` `PATH`、`claude-opus-5-5`/`xhigh` 端点、`observer` 视觉输入、重载及实机视觉仍待执行或核验。`manifest.json` 资产兼容声明：`omo@3.0.8`、`opencode@2.4.2`、`openchamber@2.8.0`（`package.json` 引擎要求 `openchamber >= 2.8.0`、`node >= 20`）。
 
@@ -10,18 +10,18 @@
 
 ## 1. 角色模型、思考等级与启停默认
 
-现行唯一默认文件 [`openchamber/native-config/defaults/oh-my-opencode-slim.json`](../openchamber/native-config/defaults/oh-my-opencode-slim.json) 定义以下 9 个普通角色（`agents.*`）与 2 个 ACP 包装层角色（`acpAgents.*`），并显式设置 **`disabled_agents: []`**（`agents.*` 在发布时写入受管 `presets["omo-coworkers"].agents` 并切换根 `preset: "omo-coworkers"`）。默认文件不再定义通用 `councillor` 角色，Council 双席位配置保留。
+现行唯一默认文件 [`openchamber/native-config/defaults/oh-my-opencode-slim.json`](../openchamber/native-config/defaults/oh-my-opencode-slim.json) 定义以下 9 个普通角色（`agents.*`）与 2 个 ACP 包装层角色（`acpAgents.*`），并显式设置 **`disabled_agents: ["claude", "antigravity"]`**，默认关闭两个 ACP 入口并保留其定义（`agents.*` 在发布时写入受管 `presets["omo-coworkers"].agents` 并切换根 `preset: "omo-coworkers"`）。默认文件不再定义通用 `councillor` 角色，Council 仅保留 `astra` 与 `opus` 两席。
 
 | 编号 | 角色 ID | 类别与保护边界 | 默认 `model` / `wrapperModel` | 默认 `variant` | 确认说明与例外 |
 |---|---|---|---|---|---|
 | `M01` | `orchestrator` | 普通角色（受保护核心） | `magpie/auto/gpt-6.1-sol` | `medium` | 对齐 `magpie` 路由；受保护不可停用 |
 | `M02` | `explorer` | 普通角色 | `magpie/auto/gpt-6.1-sol` | `low` | 按默认配置确认 |
-| `M03` | `oracle` | 普通角色 | `magpie/auto/gpt-6-astra` | `xhigh` | 对齐用户指定模型与等级（由 `gemini-4-neon`/`high` 调整） |
+| `M03` | `oracle` | 普通角色 | `magpie/auto/gpt-6.3-astra` | `xhigh` | 对齐用户指定模型与等级 |
 | `M04` | `designer` | 普通角色 | `magpie/auto/gpt-6-astra` | `medium` | 对齐 `magpie/auto/gpt-6-astra` |
 | `M05` | `fixer` | 普通角色 | `magpie/auto/gpt-6.1-sol` | `low` | 按默认配置确认 |
-| `M06` | `observer` | 普通角色 | `magpie/auto/gpt-6.1-terra` | `medium` | `disabled_agents: []` 下新草稿默认启用；未实测该模型视觉输入 |
+| `M06` | `observer` | 普通角色 | `magpie/auto/gpt-6.1-terra` | `medium` | 未列入 `disabled_agents`，新草稿默认启用；未实测该模型视觉输入 |
 | `M07` | `council` | 普通角色 | `magpie/auto/gpt-6.1-sol` | `xhigh` | 与 `council.presets.default` 席位映射独立 |
-| `M09` | `document-writer` | 普通角色 | `magpie/auto/gemini-4-hydrogen` | `high` | 对应单一源提示词 `document-writer.md` |
+| `M09` | `document-writer` | 普通角色 | `antigravity/gemini-4-hydrogen` | `high` | 对应单一源提示词 `document-writer.md` |
 | `M10` | `lark-operator` | 普通角色 | `magpie/auto/glm-5.3-flash` | `max` | 承担全部飞书交互，包括按指定正文创建/写入文档及回读 |
 | `M11` | `claude` | ACP 代理（包装层） | `wrapperModel`: `magpie/auto/gpt-6.1-terra` | **原生不支持** | 见第 2 节原生隔离说明 |
 | `M12` | `antigravity` | ACP 代理（包装层） | `wrapperModel`: `magpie/auto/gpt-6.1-terra` | **原生不支持** | 见第 2 节原生隔离说明 |
@@ -105,8 +105,8 @@
 | `S09` | `agents.document-writer` | `skills`: `["maintaining-product-engineering-docs", "yogo-products"]` · `mcps`: `[]` |
 | `S10` | `agents.lark-operator` | `skills`: 24 项 `lark-*` + `designing-work-loops` + `managing-lark-project-folder` + `maintaining-product-engineering-docs` + `yogo-products`（共 28 项） · `mcps`: `[]` |
 | `K01` | `council.default_preset` | `"default"` |
-| `K02` | `council.presets.default["gpt-6-astra"]` | `model`: `"magpie/auto/gpt-6-astra"`, `variant`: `"xhigh"` |
-| `K03` | `council.presets.default["gemini-4-neon"]` | `model`: `"magpie/auto/gemini-4-neon"`, `variant`: `"high"` |
+| `K02` | `council.presets.default["astra"]` | `model`: `"magpie/auto/gpt-6.3-astra"`, `variant`: `"xhigh"` |
+| `K03` | `council.presets.default["opus"]` | `model`: `"claude-agent/opus"`, `variant`: `"xhigh"` |
 
 ---
 

@@ -38,11 +38,15 @@ const span = (text, keys) => {
 
 test('default stays flat and carries exact Oracle, Council and five portable Claude env choices', () => {
   const source = validateSourceText(defaults);
-  assert.equal(source.agents.oracle.model, 'magpie/auto/gpt-6-astra');
+  assert.equal(source.agents.oracle.model, 'magpie/auto/gpt-6.3-astra');
   assert.equal(source.agents.oracle.variant, 'xhigh');
   assert.equal(Object.hasOwn(source, 'presets'), false);
-  assert.deepEqual(Object.keys(source.council.presets.default), ['gpt-6-astra', 'gemini-4-neon']);
-  assert.deepEqual(plain(source.council.presets.default['gemini-4-neon']), { model: 'magpie/auto/gemini-4-neon', variant: 'high' });
+  assert.deepEqual(Object.keys(source.council.presets.default), ['astra', 'opus']);
+  assert.deepEqual(plain(source.council.presets.default.astra), { model: 'magpie/auto/gpt-6.3-astra', variant: 'xhigh' });
+  assert.deepEqual(plain(source.council.presets.default.opus), { model: 'claude-agent/opus', variant: 'xhigh' });
+  assert.equal(source.agents['document-writer'].model, 'antigravity/gemini-4-hydrogen');
+  assert.equal(source.agents['document-writer'].variant, 'high');
+  assert.deepEqual(plain(source.disabled_agents), ['claude', 'antigravity']);
   assert.deepEqual(plain(source.acpAgents.claude.env), { ANTHROPIC_MODEL: 'claude-opus-5-5', CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1',
     CLAUDE_CODE_DISABLE_BUNDLED_SKILLS: '1', CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '0', CLAUDE_CODE_EFFORT_LEVEL: 'xhigh' });
 });
@@ -51,7 +55,7 @@ test('JSONC overlay preserves untouched raw spans/comments/CRLF, replaces owned 
   for (const compact of [false, true]) {
     let target = `{
   // credentials and root agents stay local
-  "agents": { "oracle": { "model": "magpie/auto/gpt-6-astra", "options": { "local": true } } },
+  "agents": { "oracle": { "model": "magpie/auto/gpt-6.3-astra", "options": { "local": true } } },
   "presets": { "other.literal": { "oracle": { "model": "provider/other" } }, "omo-coworkers": { "extends": "other.literal", "agents": { "retired": { "model": "p/retired" } } } },
   "preset": "other.literal",
   "acpAgents": { "claude": { "command": "local", "env": { "TOKEN": "fixture-only-token", "ANTHROPIC_MODEL": "old" }, "cwd": "/fixture/local" }, "other": { "command": "other" } },
@@ -71,7 +75,7 @@ test('JSONC overlay preserves untouched raw spans/comments/CRLF, replaces owned 
     assert.equal(value.acpAgents.claude.cwd, '/fixture/local');
     assert.equal(value.council.local_unknown, 7);
     assert.equal(value.council.presets.default['gpt-6.1-sol'], undefined);
-    assert.equal(value.council.presets.default['gemini-4-neon'].variant, 'high');
+    assert.equal(value.council.presets.default.opus.variant, 'xhigh');
   }
 });
 
@@ -341,7 +345,7 @@ test('actual isolated OMO3.0.8 loadPluginConfig proves compiled preset/ACP/Counc
   const installed = process.env.OMO_SLIM_PACKAGE_ROOT;
   if (!installed) return t.skip('OMO_SLIM_PACKAGE_ROOT must select installed 3.0.8');
   assert.equal(JSON.parse(fs.readFileSync(path.join(installed, 'package.json'))).version, '3.0.8');
-  const root = dir(), target = '{"agents":{"oracle":{"model":"magpie/auto/gpt-6-astra"}},"acpAgents":{"claude":{"command":"local","env":{"TOKEN":"fixture-local"}}},"presets":{"unrelated":{"fixer":{"model":"p/other"}}},"council":{"presets":{"private":{"local":{"model":"p/local"}}},"default_preset":"private"}}';
+  const root = dir(), target = '{"agents":{"oracle":{"model":"magpie/auto/gpt-6.3-astra"}},"acpAgents":{"claude":{"command":"local","env":{"TOKEN":"fixture-local"}}},"presets":{"unrelated":{"fixer":{"model":"p/other"}}},"council":{"presets":{"private":{"local":{"model":"p/local"}}},"default_preset":"private"}}';
   const candidate = compilePreset(defaults, target);
   fs.writeFileSync(path.join(root, 'oh-my-opencode-slim.jsonc'), candidate.text);
   const moduleURL = pathToFileURL(path.join(installed, 'dist/chunks/plugin-3x21gfn2.js')).href;
@@ -361,12 +365,12 @@ test('actual isolated OMO3.0.8 loadPluginConfig proves compiled preset/ACP/Counc
     const warnings=[];
     const loaded=loadPluginConfig(process.cwd(),{silent:true,onWarning:message=>warnings.push(message)});
     assert.equal(loaded.preset,'omo-coworkers');
-    assert.equal(loaded.agents.oracle.model,'magpie/auto/gpt-6-astra'); assert.equal(loaded.agents.oracle.variant,'xhigh');
+    assert.equal(loaded.agents.oracle.model,'magpie/auto/gpt-6.3-astra'); assert.equal(loaded.agents.oracle.variant,'xhigh');
     assert.equal(loaded.acpAgents.claude.env.TOKEN,'fixture-local'); assert.equal(loaded.acpAgents.claude.env.ANTHROPIC_MODEL,'claude-opus-5-5');
     assert.equal(loaded.acpAgents.claude.env.CLAUDE_CODE_EFFORT_LEVEL,'xhigh');
     assert.equal(loaded.council.default_preset,'default');
-    assert.equal(loaded.council.presets.default['gemini-4-neon'].model,'magpie/auto/gemini-4-neon');
-    assert.equal(loaded.council.presets.default['gemini-4-neon'].variant,'high');
+    assert.equal(loaded.council.presets.default.opus.model,'claude-agent/opus');
+    assert.equal(loaded.council.presets.default.opus.variant,'xhigh');
     assert.equal(loaded.council.presets.default['gpt-6.1-sol'],undefined); assert.ok(loaded.council.presets.private.local);
     assert.ok(loaded.presets.unrelated); assert.deepEqual(warnings,[]);
     const cases=[
@@ -455,7 +459,7 @@ test('actual isolated OMO3.0.8 loadPluginConfig proves compiled preset/ACP/Counc
     assert.equal(loadPluginConfigFromPath(file,{silent:true}),null);
     const empty=loadPluginConfig(process.cwd(),{silent:true});
     assert.equal(empty.preset,undefined);
-    console.log('PASS loadPluginConfig: selected structured preset, Oracle xhigh, merged Claude env, Council Neon, retained other presets; root override and alias inheritance; permission parity; ambiguous empty structured preset REJECTED');`;
+    console.log('PASS loadPluginConfig: selected structured preset, Oracle xhigh, merged Claude env, Council Opus, retained other presets; root override and alias inheritance; permission parity; ambiguous empty structured preset REJECTED');`;
   const child = spawnSync(process.execPath, ['--input-type=module', '-e', script], { cwd: root,
     env: { PATH: process.env.PATH, HOME: root, TMPDIR: root, XDG_CONFIG_HOME: root, XDG_CACHE_HOME: root,
       XDG_DATA_HOME: root, XDG_STATE_HOME: root, OPENCODE_CONFIG_DIR: root, OPENCODE_DISABLE_PROJECT_CONFIG: '1', OMO_DISABLE_POSTHOG: '1' },

@@ -13,8 +13,8 @@ const config = read('defaults/oh-my-opencode-slim.json');
 const env = { ANTHROPIC_MODEL: 'claude-opus-5-5', CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1', CLAUDE_CODE_DISABLE_BUNDLED_SKILLS: '1',
   CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '0', CLAUDE_CODE_EFFORT_LEVEL: 'xhigh' };
 const council = { default_preset: 'default', presets: { default: {
-  'gpt-6-astra': { model: 'magpie/auto/gpt-6-astra', variant: 'xhigh' },
-  'gemini-4-neon': { model: 'magpie/auto/gemini-4-neon', variant: 'high' }
+  astra: { model: 'magpie/auto/gpt-6.3-astra', variant: 'xhigh' },
+  opus: { model: 'claude-agent/opus', variant: 'xhigh' }
 } } };
 
 test('native default has complete ordinary roles and approved critical invariants', () => {
@@ -27,10 +27,12 @@ test('native default has complete ordinary roles and approved critical invariant
       assert.ok(Array.isArray(agent[key])); assert.ok(agent[key].every(v => typeof v === 'string'));
     }
   }
-  assert.deepEqual(config.disabled_agents, []);
+  assert.deepEqual(config.disabled_agents, ['claude', 'antigravity']);
   assert.deepEqual(config.council, council);
-  assert.equal(config.agents.oracle.model, 'magpie/auto/gpt-6-astra');
+  assert.equal(config.agents.oracle.model, 'magpie/auto/gpt-6.3-astra');
   assert.equal(config.agents.oracle.variant, 'xhigh');
+  assert.equal(config.agents['document-writer'].model, 'antigravity/gemini-4-hydrogen');
+  assert.equal(config.agents['document-writer'].variant, 'high');
   assert.equal(Object.hasOwn(config.agents, 'councillor'), false);
 });
 
@@ -148,7 +150,7 @@ test('explicit installed OMO 3.0.8 loader accepts native default and preserves f
     const source=JSON.parse(fs.readFileSync(${JSON.stringify(target)},'utf8'));
     const loaded=native.loadPluginConfigFromPath(${JSON.stringify(target)});
     assert.deepEqual(loaded.agents,source.agents);
-    assert.deepEqual(loaded.disabled_agents,[]);
+    assert.deepEqual(loaded.disabled_agents,['claude','antigravity']);
     assert.deepEqual(loaded.acpAgents,source.acpAgents);
     assert.equal(loaded.council.default_preset,'default');
     assert.deepEqual(Object.keys(loaded.council.presets.default),Object.keys(source.council.presets.default));
